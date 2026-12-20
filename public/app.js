@@ -1,0 +1,685 @@
+/* SpaceBot - front public, calque sur l'interface Instagram (mode clair).
+   Visiteurs : voir, aimer, commenter, partager. Aucun compte. Aucun outil de publication.
+   Admin (mot de passe, /#admin) : barre de navigation + creation de publications. */
+(() => {
+  'use strict';
+
+  // ------------------------------------------------------------ utilitaires
+  const $ = (s, r = document) => r.querySelector(s);
+  const store = {
+    get(k, d = null) { try { const v = localStorage.getItem(k); return v === null ? d : v; } catch { return d; } },
+    set(k, v) { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+    del(k) { try { localStorage.removeItem(k); } catch { /* ignore */ } },
+  };
+  const SVGNS = 'http://www.w3.org/2000/svg';
+  function ic(name, cls = '') {
+    const s = document.createElementNS(SVGNS, 'svg');
+    s.setAttribute('class', 'ic ' + cls);
+    s.setAttribute('aria-hidden', 'true');
+    const u = document.createElementNS(SVGNS, 'use');
+    u.setAttribute('href', '#i-' + name);
+    s.appendChild(u);
+    return s;
+  }
+  function h(tag, attrs, ...kids) {
+    const e = document.createElement(tag);
+    if (attrs) for (const [k, v] of Object.entries(attrs)) {
+      if (v === false || v == null) continue;
+      if (k === 'class') e.className = v;
+      else if (k === 'text') e.textContent = v;
+      else if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+      else e.setAttribute(k, v === true ? '' : v);
+    }
+    for (const k of kids.flat()) if (k != null && k !== false) e.append(k.nodeType ? k : document.createTextNode(String(k)));
+    return e;
+  }
+  const clear = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
+  const fmt = (n) => (n >= 1e6 ? (n / 1e6).toFixed(1).replace('.0', '') + ' M' : n >= 1e4 ? Math.round(n / 1e3) + ' k' : n >= 1000 ? (n / 1e3).toFixed(1).replace('.0', '') + ' k' : String(n));
+  const plural = (n, a, b) => (n > 1 ? b : a);
+  function secs(ts) { return Math.max(0, Math.floor(Date.now() / 1000) - ts); }
+  function agoShort(ts) {
+    const s = secs(ts);
+    if (s < 60) return 'maintenant';
+    const m = Math.floor(s / 60); if (m < 60) return m + ' min';
+    const hr = Math.floor(m / 60); if (hr < 24) return hr + ' h';
+    const d = Math.floor(hr / 24); if (d < 7) return d + ' j';
+    if (d < 30) return Math.floor(d / 7) + ' sem';
+    return new Date(ts * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short', year: d > 330 ? 'numeric' : undefined });
+  }
+  function agoLong(ts) {
+    const s = secs(ts);
+    if (s < 60) return "à l'instant";
+    const m = Math.floor(s / 60); if (m < 60) return `il y a ${m} minute${plural(m, '', 's')}`;
+    const hr = Math.floor(m / 60); if (hr < 24) return `il y a ${hr} heure${plural(hr, '', 's')}`;
+    const d = Math.floor(hr / 24); if (d < 7) return `il y a ${d} jour${plural(d, '', 's')}`;
+    return new Date(ts * 1000).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
+  }
+  const dur = (sec) => { sec = Math.round(sec || 0); return Math.floor(sec / 60) + ':' + String(sec % 60).padStart(2, '0'); };
+  const sizeMb = (b) => (b / 1048576).toFixed(b > 1e7 ? 0 : 1) + ' Mo';
+  const COLORS = ['#a855f7', '#ec4899', '#f97316', '#10b981', '#3b82f6', '#ef4444', '#14b8a6', '#8b5cf6'];
+  const colorOf = (s) => { let x = 0; for (const c of s) x = (x * 31 + c.charCodeAt(0)) >>> 0; return COLORS[x % COLORS.length]; };
+
+  let toastT;
+  function toast(msg, bad) {
+    const t = $('#toast');
+    t.textContent = msg; t.className = 'show' + (bad ? ' bad' : '');
+    clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; }, 2600);
+  }
+
+  // texte -> noeuds : liens http(s) cliquables + #hashtags (jamais d'innerHTML)
+  const TOKEN = /(https?:\/\/[^\s<>"']+)|(#[\p{L}\p{N}_]{2,32})/gu;
+  function linkify(text) {
+    const out = [];
+    let last = 0, m;
+    TOKEN.lastIndex = 0;
+    while ((m = TOKEN.exec(text))) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      if (m[1]) {
+        let url = m[1], tail = '';
+        const t = /[.,;:!?)\]}]+$/.exec(url);
+        if (t) { tail = t[0]; url = url.slice(0, -tail.length); }
+        let label = url.replace(/^https?:\/\//, '');
+        if (label.length > 40) label = label.slice(0, 38) + '...';
+        out.push(h('a', { href: url, target: '_blank', rel: 'noopener noreferrer nofollow ugc', text: label }));
+        if (tail) out.push(tail);
+      } else {
+        const tag = m[2].slice(1).toLowerCase();
+        const go1 = () => { closeAll(); go('#/tag/' + encodeURIComponent(tag)); };
+        out.push(h('span', { class: 'tag', role: 'link', tabindex: '0', text: m[2], onclick: go1, onkeydown: (e) => { if (e.key === 'Enter') go1(); } }));
+      }
+      last = m.index + m[0].length;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  }
+
+  // ------------------------------------------------------------ etat / API
+  const state = {
+    cfg: {}, admin: false, token: store.get('sb_admin') || '',
+    voter: store.get('sb_voter'), saved: new Set(), pseudo: store.get('sb_pseudo') || '',
+    posts: new Map(), view: null, cursor: null, loading: false, done: false, gen: 0,
+  };
+  if (!state.voter) {
+    const a = new Uint8Array(12);
+    if (crypto.getRandomValues) crypto.getRandomValues(a); else a.forEach((_, i) => (a[i] = Math.random() * 256));
+    state.voter = Array.from(a, (x) => x.toString(16).padStart(2, '0')).join('');
+    store.set('sb_voter', state.voter);
+  }
+  try { state.saved = new Set(JSON.parse(store.get('sb_saved', '[]'))); } catch { /* ignore */ }
+
+  async function api(path, opt = {}) {
+    const headers = { 'X-Voter': state.voter, ...(opt.headers || {}) };
+    if (state.token) headers.Authorization = 'Bearer ' + state.token;
+    let body = opt.body;
+    if (body && !(body instanceof FormData) && typeof body !== 'string') { body = JSON.stringify(body); headers['Content-Type'] = 'application/json'; }
+    let r;
+    try { r = await fetch(path, { method: opt.method || 'GET', headers, body }); }
+    catch { throw new Error('Pas de connexion. Vérifiez votre internet.'); }
+    let d = null;
+    try { d = await r.json(); } catch { /* ignore */ }
+    if (!r.ok) {
+      if (r.status === 401 && state.admin && path.startsWith('/api/admin')) adminOut(true);
+      throw new Error((d && d.error) || 'Erreur ' + r.status);
+    }
+    return d;
+  }
+
+  // ------------------------------------------------------------ contacts (liens externes uniquement)
+  function contacts() {
+    const out = [], c = state.cfg;
+    if (c.whatsapp) out.push({ label: 'WhatsApp', icon: 'whatsapp', href: /^https?:/i.test(c.whatsapp) ? c.whatsapp : 'https://wa.me/' + c.whatsapp.replace(/\D/g, '') });
+    if (c.instagram) out.push({ label: 'Instagram', icon: 'instagram', href: /^https?:/i.test(c.instagram) ? c.instagram : 'https://instagram.com/' + c.instagram.replace(/^@/, '').replace(/^\/+/, '') });
+    return out;
+  }
+  function renderTop() {
+    const box = $('#topActions'); clear(box);
+    for (const c of contacts()) {
+      box.append(h('a', { class: 'ibtn', href: c.href, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Nous écrire sur ' + c.label, title: c.label }, ic(c.icon)));
+    }
+    if (state.admin) box.append(h('button', { class: 'ibtn', 'aria-label': 'Se déconnecter', title: 'Se déconnecter', onclick: () => adminOut() }, ic('logout')));
+  }
+
+  // ------------------------------------------------------------ navigation (admin uniquement)
+  const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
+  function renderAdminNav() {
+    const side = $('#side'), bn = $('#bottomnav');
+    document.body.classList.toggle('is-admin', state.admin);
+    side.hidden = !state.admin; bn.hidden = !state.admin;
+    clear(side); clear(bn);
+    if (!state.admin) return;
+    const cur = state.view ? state.view.key : '';
+    const items = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['video', 'Vidéos', 'video', '#/videos'], ['apk', 'APK', 'download', '#/apk']];
+    side.append(h('div', { class: 'nav-tag', text: 'Espace administrateur' }));
+    for (const [key, label, icon, hash] of items) side.append(h('button', { class: 'nav-item' + (cur === key ? ' on' : ''), onclick: () => go(hash) }, ic(icon), label));
+    side.append(h('button', { class: 'nav-item', onclick: openCreate }, ic('plus'), 'Créer'));
+    side.append(h('div', { class: 'nav-sp' }));
+    side.append(h('button', { class: 'nav-item', onclick: () => adminOut() }, ic('logout'), 'Se déconnecter'));
+    const mob = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['create', 'Créer', 'plus'], ['video', 'Vidéos', 'video', '#/videos'], ['apk', 'APK', 'download', '#/apk']];
+    for (const [key, label, icon, hash] of mob) {
+      bn.append(h('button', { class: cur === key ? 'on' : '', 'aria-label': label, onclick: () => (key === 'create' ? openCreate() : go(hash)) }, ic(icon)));
+    }
+  }
+
+  function parseRoute() {
+    const hs = location.hash.replace(/^#\/?/, '');
+    const [a, ...rest] = hs.split('/');
+    const arg = decodeURIComponent(rest.join('/') || '');
+    switch (a) {
+      case 'photos': return { key: 'photo', type: 'photo', title: 'Photos', back: !state.admin };
+      case 'videos': return { key: 'video', type: 'video', title: 'Vidéos', back: !state.admin };
+      case 'apk': return { key: 'apk', type: 'apk', title: 'APK et applications', back: !state.admin };
+      case 'tag': return { key: 'tag', tag: arg, title: '#' + arg, back: true };
+      case 'post': return { key: 'post', id: +arg || 0, title: 'Publication', back: true };
+      default: return { key: 'home' };
+    }
+  }
+
+  function skeletons(n = 2) {
+    return Array.from({ length: n }, () => h('div', { class: 'sk-post' },
+      h('div', { style: 'display:flex;gap:10px;align-items:center;margin-bottom:10px;padding:0 12px' }, h('div', { class: 'sk', style: 'width:38px;height:38px;border-radius:50%' }), h('div', { class: 'sk', style: 'height:12px;width:120px' })),
+      h('div', { class: 'sk', style: 'height:280px;border-radius:0' }),
+      h('div', { class: 'sk', style: 'height:12px;width:60%;margin:14px 12px 0' })));
+  }
+
+  let routeGen = 0, io;
+  function route() {
+    closeAll();
+    const wantLogin = location.hash === '#admin';
+    if (wantLogin) history.replaceState(null, '', '#/');
+    const v = parseRoute();
+    state.view = v; state.gen = ++routeGen;
+    state.cursor = null; state.done = false; state.loading = false;
+    renderAdminNav();
+    const feed = $('#feed'); clear(feed);
+    window.scrollTo(0, 0);
+    document.title = (v.title ? v.title + ' | ' : '') + (state.cfg.name || 'SpaceBot');
+    if (v.back) {
+      feed.append(h('div', { class: 'view-head' },
+        h('button', { class: 'ibtn', 'aria-label': 'Retour', onclick: () => (history.length > 1 && document.referrer.startsWith(location.origin) ? history.back() : go('#/')) }, ic('back')),
+        h('h1', { text: v.title })));
+    }
+    if (wantLogin) openLogin();
+    if (v.key === 'post') return loadSingle(v.id);
+    feed.append(h('div', { id: 'list' }), h('div', { id: 'sentinel', style: 'height:1px' }));
+    if (io) io.disconnect();
+    if ('IntersectionObserver' in window) { io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: '700px' }); io.observe($('#sentinel')); }
+    loadMore();
+  }
+
+  async function loadMore() {
+    if (state.loading || state.done) return;
+    const v = state.view, gen = state.gen, list = $('#list');
+    if (!list) return;
+    state.loading = true;
+    const sk = skeletons(state.cursor ? 1 : 2);
+    list.append(...sk);
+    try {
+      const p = new URLSearchParams({ limit: '8' });
+      if (state.cursor) p.set('cursor', state.cursor);
+      if (v.type) p.set('type', v.type);
+      if (v.tag) p.set('tag', v.tag);
+      const d = await api('/api/posts?' + p);
+      if (gen !== state.gen) return;
+      sk.forEach((n) => n.remove());
+      for (const post of d.posts) { state.posts.set(post.id, post); list.append(postCard(post)); }
+      state.cursor = d.next;
+      if (!d.next) {
+        state.done = true;
+        if (!list.children.length) list.append(emptyBox());
+        else list.append(h('div', { class: 'uptodate' }, ic('check-circle'), h('b', { text: 'Vous êtes à jour' }), 'Vous avez vu toutes les publications.'));
+      }
+    } catch (e) {
+      if (gen !== state.gen) return;
+      sk.forEach((n) => n.remove());
+      const box = h('div', { class: 'empty' }, h('h3', { text: 'Chargement impossible' }), h('p', { text: e.message }),
+        h('button', { class: 'btn', onclick: () => { box.remove(); loadMore(); } }, ic('refresh', 'sm'), 'Réessayer'));
+      list.append(box);
+    } finally {
+      if (gen === state.gen) { state.loading = false; const s = $('#sentinel'); if (s && io && !state.done) { io.unobserve(s); io.observe(s); } }
+    }
+  }
+  const emptyBox = () => h('div', { class: 'empty' }, h('img', { src: '/icon-96.png', alt: '' }), h('h3', { text: 'Aucune publication' }), h('p', { text: 'Revenez bientôt pour de nouvelles publications.' }));
+
+  async function loadSingle(id) {
+    const feed = $('#feed'), gen = state.gen;
+    const sk = skeletons(1); feed.append(...sk);
+    try {
+      const d = await api('/api/posts/' + id);
+      if (gen !== state.gen) return;
+      sk.forEach((n) => n.remove());
+      state.posts.set(d.post.id, d.post);
+      feed.append(postCard(d.post, true));
+      document.title = (d.post.body.slice(0, 50) || 'Publication') + ' | ' + (state.cfg.name || 'SpaceBot');
+    } catch (e) {
+      if (gen !== state.gen) return;
+      sk.forEach((n) => n.remove());
+      feed.append(h('div', { class: 'empty' }, h('h3', { text: 'Publication introuvable' }), h('p', { text: e.message }), h('a', { class: 'btn', href: '#/' }, 'Accueil')));
+    }
+  }
+
+  // ------------------------------------------------------------ carte publication (flux)
+  const ring = (size) => h('span', { class: 'ring', style: size ? `width:${size}px;height:${size}px` : false }, h('img', { src: '/icon-96.png', alt: '' }));
+
+  function postCard(p, open = false) {
+    p._subs = p._subs || new Set();
+    const card = h('article', { class: 'post', 'data-id': p.id });
+    card._subs = p._subs;
+
+    card.append(h('div', { class: 'post-head' },
+      ring(),
+      h('div', { class: 'who' },
+        h('div', { class: 'who-line' }, h('b', { text: 'SpaceBot' }), ic('verified', 'vf'), h('span', { class: 'dot', text: '•' }), h('span', { class: 'when', text: agoShort(p.created_at), title: new Date(p.created_at * 1000).toLocaleString('fr-FR') })),
+        p.pinned ? h('div', { class: 'sub' }, ic('pin'), 'Publication épinglée') : null),
+      h('button', { class: 'kebab', 'aria-label': 'Plus d\'options', onclick: () => openPostMenu(p, card) }, ic('more'))));
+
+    let likeBtn;
+    if (p.media) card.append(mediaEl(p, () => { if (!p.liked) doLike(p); }));
+
+    if (p.link_url) {
+      const lbl = p.link_label || (p.category === 'apk' ? 'Lien APK' : 'Ouvrir le lien');
+      card.append(h('div', { class: 'cta-wrap' }, h('a', { class: 'cta', href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, ic(p.category === 'apk' ? 'download' : 'link'), h('span', { text: lbl }), ic('chevron'))));
+    }
+
+    likeBtn = h('button', { class: 'abtn', 'aria-label': "J'aime", onclick: () => doLike(p) }, ic('heart'));
+    const saveBtn = h('button', { class: 'abtn', 'aria-label': 'Enregistrer', onclick: () => doSave(p) }, ic('bookmark'));
+    card.append(h('div', { class: 'row-actions' },
+      likeBtn,
+      h('button', { class: 'abtn', 'aria-label': 'Commenter', onclick: () => openComments(p, card, true) }, ic('comment')),
+      h('button', { class: 'abtn', 'aria-label': 'Partager', onclick: () => openShare(p) }, ic('send')),
+      h('span', { class: 'sp' }), saveBtn));
+
+    const likes = h('div', { class: 'likes' });
+    card.append(likes);
+
+    if (p.body) {
+      const cap = h('div', { class: 'caption' }, h('b', { text: 'SpaceBot' }), h('span', {}, linkify(p.body)));
+      if (!open && p.body.length > 140) {
+        const body = cap.lastChild; const full = Array.from(body.childNodes);
+        const short = p.body.slice(0, 120).replace(/\s+\S*$/, '').replace(/[\s.,;:!?-]+$/, '') + '... ';
+        clear(body); body.append(short);
+        const more = h('button', { class: 'more', text: 'plus', onclick: () => { clear(body); body.append(...full); } });
+        body.append(more);
+      }
+      card.append(cap);
+    }
+    const viewAll = h('button', { class: 'viewall', onclick: () => openComments(p, card, false) });
+    card.append(viewAll);
+    card.append(h('time', { class: 'when-long', text: agoLong(p.created_at), datetime: new Date(p.created_at * 1000).toISOString() }));
+    const inp = h('input', { type: 'text', placeholder: 'Ajouter un commentaire...', readonly: true, 'aria-label': 'Ajouter un commentaire', onfocus: (e) => { e.target.blur(); openComments(p, card, true); }, onclick: () => openComments(p, card, true) });
+    card.append(h('div', { class: 'addc' }, inp));
+
+    const refresh = () => {
+      likeBtn.classList.toggle('liked', !!p.liked);
+      likeBtn.setAttribute('aria-pressed', String(!!p.liked));
+      saveBtn.classList.toggle('saved', state.saved.has(p.id));
+      likes.textContent = p.likes > 0 ? `${fmt(p.likes)} J'aime` : '';
+      likes.hidden = p.likes <= 0;
+      viewAll.hidden = p.comments <= 0;
+      viewAll.textContent = p.comments > 0 ? `Voir ${p.comments > 1 ? 'les ' + fmt(p.comments) + ' commentaires' : 'le commentaire'}` : '';
+    };
+    refresh();
+    card._like = likeBtn;
+    p._subs.add(refresh);
+    new MutationObserver((_, ob) => { if (!document.body.contains(card)) { p._subs.delete(refresh); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
+    return card;
+  }
+  const notify = (p) => p._subs && p._subs.forEach((f) => f());
+
+  function mediaEl(p, onDouble) {
+    const m = p.media;
+    const burst = ic('heart', 'burst');
+    let last = 0;
+    const tapper = (single) => (e) => {
+      if (e.target.closest && e.target.closest('video[controls]') && e.target.tagName === 'VIDEO') {
+        const r = e.target.getBoundingClientRect(); if (e.clientY > r.bottom - 48) return; // barre de controle
+      }
+      const t = Date.now();
+      if (t - last < 320) { last = 0; onDouble(); burst.classList.remove('go'); void burst.getBoundingClientRect(); burst.classList.add('go'); }
+      else { last = t; single && single(); }
+    };
+    if (m.type === 'photo') {
+      const img = h('img', { src: m.url, loading: 'lazy', decoding: 'async', alt: (p.body || 'Photo SpaceBot').slice(0, 100) });
+      if (m.w && m.h) { img.width = m.w; img.height = m.h; }
+      img.addEventListener('error', () => { img.replaceWith(h('div', { class: 'empty', style: 'color:#fff;padding:60px 16px', text: 'Image indisponible' })); });
+      const box = h('div', { class: 'media photo', onclick: tapper() }, img, burst);
+      return box;
+    }
+    const box = h('div', { class: 'media video', style: `aspect-ratio:${m.w && m.h ? m.w + '/' + m.h : '16/9'};max-height:80vh` });
+    if (m.thumb) box.append(h('img', { src: m.thumb, loading: 'lazy', alt: '', style: 'width:100%;height:100%;object-fit:cover' }));
+    const play = h('div', { class: 'play' }, h('span', {}, ic('play')));
+    box.append(play, burst);
+    if (m.duration) box.append(h('span', { class: 'dur', text: dur(m.duration) }));
+    let started = false;
+    const start = () => {
+      if (started) return; started = true;
+      const v = h('video', { controls: true, playsinline: true, autoplay: true, preload: 'auto', src: m.url });
+      if (m.thumb) v.setAttribute('poster', m.thumb);
+      v.addEventListener('error', () => toast('Lecture impossible. Réessayez plus tard.', true));
+      box.replaceChildren(v, burst);
+      box.style.cursor = 'default';
+      v.play().catch(() => {});
+    };
+    box.setAttribute('role', 'button'); box.setAttribute('tabindex', '0'); box.setAttribute('aria-label', 'Lire la vidéo');
+    box.addEventListener('click', tapper(start));
+    box.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); start(); } });
+    return box;
+  }
+
+  // ------------------------------------------------------------ actions : J'aime / enregistrer
+  async function doLike(p) {
+    const was = p.liked;
+    p.liked = !was; p.likes = Math.max(0, p.likes + (was ? -1 : 1)); notify(p);
+    const btns = document.querySelectorAll(`[data-id="${p.id}"] .row-actions .abtn:first-child`);
+    btns.forEach((b) => { b.classList.remove('pop'); void b.offsetWidth; if (p.liked) b.classList.add('pop'); });
+    try {
+      const d = await api(`/api/posts/${p.id}/like`, { method: 'POST', body: { voter: state.voter } });
+      p.liked = d.liked; p.likes = d.likes; notify(p);
+    } catch (e) {
+      p.liked = was; p.likes = Math.max(0, p.likes + (was ? 1 : -1)); notify(p); toast(e.message, true);
+    }
+  }
+  function doSave(p) {
+    if (state.saved.has(p.id)) { state.saved.delete(p.id); toast('Retirée de vos enregistrements'); }
+    else { state.saved.add(p.id); toast('Enregistrée sur cet appareil'); }
+    store.set('sb_saved', JSON.stringify([...state.saved].slice(-300)));
+    notify(p);
+  }
+
+  // ------------------------------------------------------------ couches (feuilles / dialogues)
+  const layers = [];
+  function openLayer(scrim, opts = {}) {
+    const prev = document.activeElement;
+    const onKey = (e) => { if (e.key === 'Escape' && layers[layers.length - 1] === entry) close(); };
+    const entry = { scrim };
+    function close() {
+      if (!entry.open) return; entry.open = false;
+      document.removeEventListener('keydown', onKey);
+      scrim.remove(); const i = layers.indexOf(entry); if (i >= 0) layers.splice(i, 1);
+      if (!layers.length) document.body.style.overflow = '';
+      opts.onclose && opts.onclose();
+      if (prev && prev.focus && document.body.contains(prev)) { try { prev.focus({ preventScroll: true }); } catch { /* ignore */ } }
+    }
+    entry.open = true; entry.close = close;
+    scrim.addEventListener('mousedown', (e) => { if (e.target === scrim) close(); });
+    document.addEventListener('keydown', onKey);
+    $('#layer').append(scrim); layers.push(entry);
+    document.body.style.overflow = 'hidden';
+    return close;
+  }
+  function closeAll() { while (layers.length) layers[layers.length - 1].close(); }
+
+  // pseudo (aucun compte : un simple nom a afficher)
+  function askPseudo() {
+    return new Promise((resolve) => {
+      let done = false;
+      const inp = h('input', { class: 'field', type: 'text', maxlength: '30', placeholder: 'Votre pseudo', value: state.pseudo, 'aria-label': 'Pseudo', autocomplete: 'nickname' });
+      const err = h('div', { class: 'err', style: 'min-height:18px;text-align:center' });
+      const form = h('form', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true' },
+        h('h3', { text: 'Votre pseudo' }), h('p', { class: 's', text: 'Pas de compte à créer. Ce nom s\'affiche avec vos commentaires.' }), inp, err,
+        h('button', { class: 'btn', type: 'submit' }, 'Continuer'),
+        h('button', { class: 'btn sec', type: 'button', style: 'margin-top:8px', onclick: () => close() }, 'Annuler'));
+      const scrim = h('div', { class: 'scrim', style: 'z-index:150' }, form);
+      const close = openLayer(scrim, { onclose: () => { if (!done) resolve(null); } });
+      form.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const v = inp.value.trim().replace(/\s+/g, ' ');
+        if (v.length < 2) { err.textContent = '2 caractères minimum.'; return; }
+        state.pseudo = v.slice(0, 30); store.set('sb_pseudo', state.pseudo); done = true; resolve(state.pseudo); close();
+      });
+      setTimeout(() => inp.focus(), 40);
+    });
+  }
+
+  // ------------------------------------------------------------ commentaires (feuille Instagram)
+  function openComments(p, card, focus) {
+    const wide = !!p.media;
+    const list = h('div');
+    const body = h('div', { class: 'sheet-body' }, list);
+    const sum = h('div', { class: 'sheet-sum only-wide' });
+    const err = h('div', { class: 'cerr', hidden: true });
+    const av = h('button', { class: 'av', type: 'button', 'aria-label': 'Changer de pseudo', title: 'Changer de pseudo' });
+    const paintAv = () => { av.textContent = state.pseudo ? state.pseudo[0].toUpperCase() : ''; av.style.background = state.pseudo ? colorOf(state.pseudo) : '#c7c7c7'; if (!state.pseudo) av.replaceChildren(ic('user', 'sm')); };
+    paintAv();
+    av.onclick = async () => { await askPseudo(); paintAv(); };
+    const ta = h('textarea', { rows: '1', maxlength: '500', placeholder: 'Ajouter un commentaire...', 'aria-label': 'Commentaire' });
+    const hp = h('input', { class: 'hp', type: 'text', name: 'website', tabindex: '-1', autocomplete: 'off', 'aria-hidden': 'true' });
+    const send = h('button', { class: 'post-btn', type: 'submit', disabled: true }, 'Publier');
+    const foot = h('form', { class: 'sheet-foot', novalidate: true }, av, ta, hp, send);
+    ta.addEventListener('input', () => { send.disabled = !ta.value.trim(); ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight, 96) + 'px'; err.hidden = true; });
+    ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); foot.requestSubmit(); } });
+
+    const closeBtn = h('button', { class: 'ibtn close', 'aria-label': 'Fermer', onclick: () => close() }, ic('x'));
+    const col = h('div', { class: 'col' },
+      h('div', { class: 'sheet-grab' }),
+      h('div', { class: 'sheet-head' }, 'Commentaires', closeBtn),
+      body, sum, err, foot);
+    const sheet = h('div', { class: 'sheet' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Commentaires' });
+    if (wide) {
+      const m = p.media;
+      const side = h('div', { class: 'side-media' }, m.type === 'photo'
+        ? h('img', { src: m.url, alt: '' })
+        : h('video', { src: m.url, controls: true, playsinline: true, preload: 'metadata', poster: m.thumb || false }));
+      sheet.append(side);
+    }
+    sheet.append(col);
+    const scrim = h('div', { class: 'scrim bottom' }, sheet);
+    const close = openLayer(scrim, { onclose: () => { p._subs.delete(paint); const v = sheet.querySelector('video'); if (v) v.pause(); } });
+
+    // resume (PC) : actions + J'aime + date
+    const like = h('button', { class: 'abtn', 'aria-label': "J'aime", onclick: () => doLike(p) }, ic('heart'));
+    const sv = h('button', { class: 'abtn', 'aria-label': 'Enregistrer', onclick: () => doSave(p) }, ic('bookmark'));
+    const lk = h('div', { class: 'likes' });
+    sum.append(h('div', { class: 'row-actions' }, like, h('button', { class: 'abtn', 'aria-label': 'Partager', onclick: () => openShare(p) }, ic('send')), h('span', { class: 'sp' }), sv), lk, h('span', { class: 'when-long', style: 'padding-left:0', text: agoLong(p.created_at) }));
+    function paint() {
+      like.classList.toggle('liked', !!p.liked); sv.classList.toggle('saved', state.saved.has(p.id));
+      lk.textContent = p.likes > 0 ? `${fmt(p.likes)} J'aime` : 'Soyez le premier à aimer';
+    }
+    paint(); p._subs.add(paint);
+
+    // legende en tete
+    if (p.body) list.append(h('div', { class: 'cm' }, h('div', { class: 'av ig' }, h('img', { src: '/icon-96.png', alt: '' })),
+      h('div', { class: 'tx' }, h('div', { class: 'line' }, h('b', { text: 'SpaceBot' }), linkify(p.body)), h('div', { class: 'meta' }, agoShort(p.created_at)))));
+    const items = h('div'); list.append(items);
+    const more = h('button', { class: 'loadmore', 'aria-label': 'Charger plus de commentaires', hidden: true }, ic('plus-sm', 'sm'));
+    items.before(more);
+    let first = 0;
+    const addItem = (c, top) => { const el = cmEl(c, p, items); top ? items.prepend(el) : items.append(el); };
+    async function load(before) {
+      try {
+        const d = await api(`/api/posts/${p.id}/comments?limit=15` + (before ? '&before=' + before : ''));
+        if (before) d.comments.slice().reverse().forEach((c) => addItem(c, true)); else d.comments.forEach((c) => addItem(c));
+        if (d.comments.length) first = d.comments[0].id;
+        more.hidden = !d.has_more;
+        if (!before && !d.comments.length && !p.body) items.append(h('div', { class: 'nocm' }, h('b', { text: 'Aucun commentaire' }), 'Lancez la conversation.'));
+        if (!before) body.scrollTop = body.scrollHeight;
+      } catch (e) { items.append(h('div', { class: 'err', text: e.message })); }
+    }
+    more.onclick = () => load(first);
+    load(0);
+
+    foot.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const text = ta.value.trim(); if (!text) return;
+      if (!state.pseudo) { const n = await askPseudo(); paintAv(); if (!n) return; }
+      send.disabled = true; err.hidden = true;
+      try {
+        const d = await api(`/api/posts/${p.id}/comments`, { method: 'POST', body: { author: state.pseudo, body: text, website: hp.value } });
+        if (d.comment) {
+          const empty = items.querySelector('.nocm'); if (empty) empty.remove();
+          addItem(d.comment); p.comments += 1; notify(p);
+          body.scrollTop = body.scrollHeight;
+        }
+        ta.value = ''; ta.style.height = 'auto';
+      } catch (e) { err.textContent = e.message; err.hidden = false; send.disabled = false; }
+    });
+    if (focus) setTimeout(() => ta.focus({ preventScroll: true }), 120);
+  }
+
+  function cmEl(c, p, items) {
+    const el = h('div', { class: 'cm' },
+      h('div', { class: 'av', style: 'background:' + colorOf(c.author), text: c.author.slice(0, 1).toUpperCase() }),
+      h('div', { class: 'tx' }, h('div', { class: 'line' }, h('b', { text: c.author }), c.body),
+        h('div', { class: 'meta' }, agoShort(c.created_at),
+          state.admin ? h('button', { onclick: async () => {
+            if (!confirm('Supprimer ce commentaire ?')) return;
+            try { await api('/api/admin/comments/' + c.id, { method: 'DELETE' }); el.remove(); p.comments = Math.max(0, p.comments - 1); notify(p); } catch (e) { toast(e.message, true); }
+          } }, 'Supprimer') : null)));
+    return el;
+  }
+
+  // ------------------------------------------------------------ partage (feuille Instagram)
+  const shareUrl = (p) => location.origin + '/p/' + p.id;
+  async function countShare(p) { try { const d = await api(`/api/posts/${p.id}/share`, { method: 'POST' }); p.shares = d.shares; } catch { /* ignore */ } }
+  async function copyText(t) {
+    try { await navigator.clipboard.writeText(t); return true; } catch {
+      const x = h('textarea', { style: 'position:fixed;opacity:0' }); x.value = t; document.body.append(x); x.select();
+      let ok = false; try { ok = document.execCommand('copy'); } catch { /* ignore */ } x.remove(); return ok;
+    }
+  }
+  function openShare(p) {
+    const url = shareUrl(p), text = (p.body || 'Publication SpaceBot').slice(0, 120), e = encodeURIComponent;
+    const item = (cls, icon, label, o) => (o.href
+      ? h('a', { href: o.href, target: '_blank', rel: 'noopener noreferrer', onclick: () => { countShare(p); close(); } }, h('span', { class: 'c ' + cls }, ic(icon)), label)
+      : h('button', { onclick: o.fn }, h('span', { class: 'c ' + cls }, ic(icon)), label));
+    const row = h('div', { class: 'share-row' },
+      item('wa', 'whatsapp', 'WhatsApp', { href: `https://wa.me/?text=${e(text + ' ' + url)}` }),
+      item('fb', 'facebook', 'Facebook', { href: `https://www.facebook.com/sharer/sharer.php?u=${e(url)}` }),
+      item('tg', 'send', 'Telegram', { href: `https://t.me/share/url?url=${e(url)}&text=${e(text)}` }),
+      item('', 'copy', 'Copier le lien', { fn: async () => { const ok = await copyText(url); toast(ok ? 'Lien copié' : url); countShare(p); close(); } }));
+    if (navigator.share) row.append(item('', 'more', 'Plus', { fn: () => { navigator.share({ title: 'SpaceBot', text, url }).then(() => countShare(p)).catch(() => {}); close(); } }));
+    const sheet = h('div', { class: 'sheet short', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Partager' },
+      h('div', { class: 'sheet-grab' }),
+      h('div', { class: 'sheet-head' }, 'Partager', h('button', { class: 'ibtn close', 'aria-label': 'Fermer', onclick: () => close() }, ic('x'))),
+      h('div', { class: 'sheet-body' }, row, h('div', { class: 'share-link', text: url })));
+    const close = openLayer(h('div', { class: 'scrim bottom' }, sheet));
+  }
+
+  // ------------------------------------------------------------ menu "..." d'une publication
+  function openPostMenu(p, card) {
+    const btn = (label, fn, cls) => h('button', { class: cls || '', onclick: () => { close(); fn && fn(); } }, label);
+    const items = [];
+    if (state.admin) {
+      items.push(btn('Supprimer', async () => {
+        if (!confirm('Supprimer définitivement cette publication ?')) return;
+        try { await api('/api/admin/posts/' + p.id, { method: 'DELETE' }); card.remove(); toast('Publication supprimée'); } catch (e) { toast(e.message, true); }
+      }, 'red'));
+      items.push(btn(p.pinned ? 'Désépingler' : 'Épingler au début', async () => {
+        try { await api('/api/admin/posts/' + p.id, { method: 'PATCH', body: { pinned: !p.pinned } }); toast(p.pinned ? 'Désépinglée' : 'Épinglée'); route(); } catch (e) { toast(e.message, true); }
+      }, 'bold'));
+    }
+    items.push(btn('Partager', () => openShare(p)));
+    items.push(btn('Copier le lien', async () => { const ok = await copyText(shareUrl(p)); toast(ok ? 'Lien copié' : shareUrl(p)); }));
+    items.push(btn('Annuler'));
+    const dlg = h('div', { class: 'dlg dlg-list', role: 'dialog', 'aria-modal': 'true', style: 'width:min(400px,100%)' }, items);
+    const close = openLayer(h('div', { class: 'scrim' }, dlg));
+  }
+
+  // ------------------------------------------------------------ admin : connexion / deconnexion / creation
+  function openLogin() {
+    if (state.admin) return toast('Déjà connecté');
+    const pw = h('input', { class: 'field', type: 'password', autocomplete: 'current-password', placeholder: 'Mot de passe administrateur', 'aria-label': 'Mot de passe' });
+    const err = h('div', { class: 'err', style: 'min-height:18px;text-align:center;margin-bottom:6px' });
+    const btn = h('button', { class: 'btn', type: 'submit' }, ic('lock', 'sm'), 'Connexion');
+    const form = h('form', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Connexion administrateur' },
+      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '56', height: '56', alt: '', style: 'border-radius:14px' })),
+      h('h3', { text: 'Espace administrateur' }), h('p', { class: 's', text: 'Réservé à la publication de contenus.' }), pw, err, btn,
+      h('button', { class: 'btn sec', type: 'button', style: 'margin-top:8px', onclick: () => close() }, 'Annuler'));
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault(); err.textContent = ''; btn.disabled = true;
+      try {
+        const d = await api('/api/admin/login', { method: 'POST', body: { password: pw.value } });
+        state.token = d.token; state.admin = true; store.set('sb_admin', d.token);
+        close(); toast('Connecté'); renderTop(); route();
+      } catch (ex) { err.textContent = ex.message; } finally { btn.disabled = false; }
+    });
+    const close = openLayer(h('div', { class: 'scrim' }, form));
+    setTimeout(() => pw.focus(), 40);
+  }
+  function adminOut(expired) {
+    state.token = ''; state.admin = false; store.del('sb_admin');
+    toast(expired ? 'Session expirée. Reconnectez-vous.' : 'Déconnecté', !!expired);
+    renderTop(); route();
+  }
+
+  function openCreate() {
+    if (!state.admin) return;
+    let file = null, previewUrl = '', apk = false, pin = false, busy = false;
+    const lim = state.cfg.max_video_mb || 20;
+    const fileIn = h('input', { type: 'file', accept: 'image/*,video/*', hidden: true });
+    const drop = h('div', { class: 'drop', role: 'button', tabindex: '0', onclick: () => fileIn.click(), onkeydown: (e) => { if (e.key === 'Enter') fileIn.click(); } },
+      h('div', {}, ic('image'), h('div', { style: 'font-weight:600;font-size:16px', text: 'Ajouter une photo ou une vidéo' }), h('small', { text: `Photo jusqu'à 10 Mo, vidéo jusqu'à ${lim} Mo` }),
+        h('span', { class: 'btn', style: 'margin-top:12px' }, 'Choisir un fichier')));
+    const prev = h('div', { class: 'preview', hidden: true });
+    const cap = h('textarea', { class: 'field', maxlength: '4000', placeholder: 'Écrivez une légende... (les liens https:// et les #hashtags sont cliquables)', 'aria-label': 'Légende' });
+    const lurl = h('input', { class: 'field', type: 'url', inputmode: 'url', placeholder: 'Lien du bouton (https://...)', 'aria-label': 'Lien' });
+    const llbl = h('input', { class: 'field', type: 'text', maxlength: '60', placeholder: 'Texte du bouton', 'aria-label': 'Texte du bouton' });
+    const sw = (label, icon, get, set) => {
+      const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': label });
+      b.onclick = () => { const v = !get(); set(v); b.setAttribute('aria-checked', String(v)); };
+      return h('div', { class: 'switch' }, h('span', { class: 't' }, ic(icon, 'sm'), label), b);
+    };
+    const err = h('div', { class: 'err' });
+    const prog = h('div', { class: 'prog', hidden: true }, h('i'));
+    const share = h('button', { class: 'post-btn', type: 'submit' }, 'Partager');
+    const close0 = () => close();
+
+    function setFile(f) {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      file = null; previewUrl = ''; clear(prev); prev.hidden = true; drop.hidden = false; err.textContent = '';
+      if (!f) return;
+      if (f.type.startsWith('video/') && f.size > lim * 1048576) { err.textContent = `Vidéo trop lourde (${sizeMb(f.size)}). Maximum ${lim} Mo (limite Telegram).`; return; }
+      if (f.type.startsWith('image/') && f.size > 10 * 1048576) { err.textContent = `Photo trop lourde (${sizeMb(f.size)}). Maximum 10 Mo.`; return; }
+      file = f; previewUrl = URL.createObjectURL(f);
+      prev.append(f.type.startsWith('video/') ? h('video', { src: previewUrl, controls: true, muted: true, playsinline: true }) : h('img', { src: previewUrl, alt: '' }),
+        h('button', { type: 'button', 'aria-label': 'Retirer', onclick: () => { setFile(null); fileIn.value = ''; } }, ic('x', 'sm')));
+      prev.hidden = false; drop.hidden = true;
+    }
+    fileIn.addEventListener('change', () => setFile(fileIn.files[0] || null));
+
+    const form = h('form', { class: 'create', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Créer une publication', novalidate: true },
+      h('div', { class: 'create-head' }, h('button', { type: 'button', class: 'ibtn', 'aria-label': 'Fermer', onclick: close0 }, ic('x')), h('span', { text: 'Nouvelle publication' }), share),
+      h('div', { class: 'create-body' }, drop, prev, fileIn, cap,
+        h('div', { class: 'two' }, lurl, llbl),
+        sw('Publication APK', 'download', () => apk, (v) => { apk = v; if (v && !llbl.value) llbl.value = 'Lien APK'; }),
+        sw('Épingler en haut', 'pin', () => pin, (v) => { pin = v; }),
+        prog, err, h('div', { class: 'hint', text: 'Photos et vidéos sont stockées par le bot Telegram.' })));
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault(); if (busy) return; err.textContent = '';
+      const text = cap.value.trim();
+      if (!text && !file) { err.textContent = 'Ajoutez une photo, une vidéo ou une légende.'; return; }
+      const fd = new FormData();
+      fd.append('body', text); fd.append('category', apk ? 'apk' : 'info'); fd.append('pinned', pin ? '1' : '0');
+      if (lurl.value.trim()) { fd.append('link_url', lurl.value.trim()); fd.append('link_label', llbl.value.trim()); }
+      if (file) fd.append('file', file, file.name);
+      busy = true; share.disabled = true; prog.hidden = !file; prog.firstChild.style.width = '0';
+      const x = new XMLHttpRequest();
+      x.open('POST', '/api/admin/posts');
+      x.setRequestHeader('Authorization', 'Bearer ' + state.token);
+      x.upload.onprogress = (e) => { if (e.lengthComputable) prog.firstChild.style.width = Math.round((e.loaded / e.total) * 100) + '%'; };
+      const fail = (m) => { busy = false; share.disabled = false; prog.hidden = true; err.textContent = m; };
+      x.onerror = () => fail('Pas de connexion.');
+      x.onload = () => {
+        let d = {}; try { d = JSON.parse(x.responseText); } catch { /* ignore */ }
+        if (x.status === 401) { close(); return adminOut(true); }
+        if (x.status >= 300) return fail(d.error || 'Erreur ' + x.status);
+        close(); toast('Publication partagée'); if (parseRoute().key !== 'home') go('#/'); else route();
+      };
+      x.send(fd);
+    });
+    const close = openLayer(h('div', { class: 'scrim sheetish' }, form), { onclose: () => { if (previewUrl) URL.revokeObjectURL(previewUrl); } });
+  }
+
+  // ------------------------------------------------------------ demarrage
+  async function init() {
+    const m = /^\/p\/(\d+)/.exec(location.pathname);
+    if (m) history.replaceState(null, '', '/#/post/' + m[1]);
+    window.addEventListener('hashchange', route);
+    const [cfg, me] = await Promise.allSettled([api('/api/config'), state.token ? api('/api/admin/me') : Promise.resolve({ admin: false })]);
+    if (cfg.status === 'fulfilled') state.cfg = cfg.value;
+    state.admin = me.status === 'fulfilled' && !!me.value.admin;
+    if (!state.admin && state.token && me.status === 'fulfilled') { state.token = ''; store.del('sb_admin'); }
+    renderTop();
+    route();
+  }
+  init();
+})();

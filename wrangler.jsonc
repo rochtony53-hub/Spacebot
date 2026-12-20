@@ -1,0 +1,30 @@
+{
+  // SpaceBot : Worker + fichiers statiques + base D1. Le stockage des medias est fait par le bot Telegram.
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "spacebot",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    // seules ces routes passent par le Worker ; le reste est servi directement (gratuit et rapide)
+    "run_worker_first": ["/api/*", "/media/*", "/p/*", "/sitemap.xml"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "spacebot-db",
+      "database_id": "REMPLACER_PAR_L_ID_D1",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "vars": {
+    "SITE_NAME": "SpaceBot",
+    "SITE_TAGLINE": "Partager - Découvrir - Échanger",
+    "STORAGE_CHAT_ID": "REMPLACER_PAR_L_ID_DU_CANAL_PRIVE",
+    "ADMIN_TELEGRAM_ID": "REMPLACER_PAR_TON_ID_TELEGRAM",
+    "CONTACT_INSTAGRAM": "",
+    "CONTACT_WHATSAPP": ""
+  }
+  // Secrets (wrangler secret put) : BOT_TOKEN, ADMIN_PASSWORD, SESSION_SECRET, WEBHOOK_SECRET
+}

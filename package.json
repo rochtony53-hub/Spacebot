@@ -1,0 +1,19 @@
+{
+  "name": "spacebot",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SpaceBot - site public (feed, commentaires, partage). Admin seul publie. Medias via bot Telegram. Backend Cloudflare Workers.",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 migrations apply spacebot-db --remote",
+    "db:init:local": "wrangler d1 migrations apply spacebot-db --local",
+    "webhook": "node scripts/set-webhook.mjs",
+    "test": "node --no-warnings tests/e2e.test.mjs",
+    "preview": "node --no-warnings tests/dev-mock.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4.0.0"
+  }
+}
