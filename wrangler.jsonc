@@ -14,7 +14,7 @@
     {
       "binding": "DB",
       "database_name": "spacebot-db",
-      "database_id": "REMPLACER_PAR_L_ID_D1",
+      "database_id": "bca2119c-111f-463d-a8da-903888ecf0c6",
       "migrations_dir": "migrations"
     }
   ],
