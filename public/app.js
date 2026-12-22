@@ -128,7 +128,7 @@
   function contacts() {
     const out = [], c = state.cfg;
     if (c.whatsapp) out.push({ label: 'WhatsApp', icon: 'whatsapp', href: /^https?:/i.test(c.whatsapp) ? c.whatsapp : 'https://wa.me/' + c.whatsapp.replace(/\D/g, '') });
-    if (c.instagram) out.push({ label: 'Instagram', icon: 'instagram', href: /^https?:/i.test(c.instagram) ? c.instagram : 'https://instagram.com/' + c.instagram.replace(/^@/, '').replace(/^\/+/, '') });
+    if (c.telegram) out.push({ label: 'Telegram', icon: 'telegram', href: /^https?:/i.test(c.telegram) ? c.telegram : 'https://t.me/' + c.telegram.replace(/^@/, '').replace(/^(https?:\/\/)?(t\.me\/)?/i, '').replace(/^\/+/, '') });
     return out;
   }
   // ------------------------------------------------------------ PWA : installer l'application

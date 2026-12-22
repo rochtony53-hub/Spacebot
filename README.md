@@ -20,7 +20,7 @@ npm test             # 67 vérifications du backend
 1. **Telegram** : créer un bot avec @BotFather (récupérer `BOT_TOKEN`). Créer un **canal privé**, y ajouter le bot comme administrateur. Récupérer l'id du canal (forme `-100...`) = `STORAGE_CHAT_ID`.
 2. **Ton id Telegram** : envoyer `/start` au bot après l'étape 5 ; il répond avec ton id = `ADMIN_TELEGRAM_ID`.
 3. **D1** : `npx wrangler d1 create spacebot-db`, copier le `database_id` dans `wrangler.jsonc`.
-4. Remplir dans `wrangler.jsonc` : `STORAGE_CHAT_ID`, `ADMIN_TELEGRAM_ID`, et si voulu `CONTACT_WHATSAPP` (numéro ou lien wa.me) et `CONTACT_INSTAGRAM` (pseudo ou lien) : icônes de contact en haut du site.
+4. Remplir dans `wrangler.jsonc` : `STORAGE_CHAT_ID`, `ADMIN_TELEGRAM_ID`, et si voulu `CONTACT_WHATSAPP` (numéro ou lien wa.me) et `CONTACT_TELEGRAM` (pseudo ou lien t.me) : icônes de contact en haut du site.
 5. **Secrets** (jamais dans le code) :
    ```bash
    npx wrangler secret put BOT_TOKEN
@@ -44,7 +44,7 @@ Pousser le dossier sur GitHub, ajouter les secrets du dépôt `CLOUDFLARE_API_TO
 
 ## Règles et limites
 
-- Visiteurs : aucune barre de navigation, aucune notification, aucune messagerie. Pour écrire à l'admin : icônes WhatsApp / Instagram (liens externes). Commentaires avec pseudo (liens interdits, 5/min, 60/jour par IP), J'aime (un par appareil), partage (WhatsApp, Telegram, Facebook, copier). Anti-spam : champ piège + limites de débit.
+- Visiteurs : aucune barre de navigation, aucune notification, aucune messagerie. Pour écrire à l'admin : icônes WhatsApp / Telegram (liens externes). Commentaires avec pseudo (liens interdits, 5/min, 60/jour par IP), J'aime (un par appareil), partage (WhatsApp, Telegram, Facebook, copier). Anti-spam : champ piège + limites de débit.
 - Liens `https://` dans la description des publications : cliquables (`nofollow`).
 - **Telegram limite la relecture des fichiers à 20 Mo** : vidéos jusqu'à 20 Mo, photos jusqu'à 10 Mo. Au-delà : compresser ou publier le lien.
 - Le cache des médias (Cache API) ne fonctionne que sur un **domaine personnalisé**, pas sur `workers.dev` ; ça marche quand même, simplement sans cache.

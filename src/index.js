@@ -90,7 +90,7 @@ async function api(request, env, ctx, url, p) {
     return json({
       name: env.SITE_NAME || 'SpaceBot',
       tagline: env.SITE_TAGLINE || '',
-      instagram: env.CONTACT_INSTAGRAM || '',
+      telegram: env.CONTACT_TELEGRAM || '',
       whatsapp: env.CONTACT_WHATSAPP || '',
       max_video_mb: Math.round(MAX_VIDEO / 1048576),
     });

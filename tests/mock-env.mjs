@@ -55,7 +55,7 @@ export function makeEnv(over = {}) {
     SITE_NAME: 'SpaceBot', SITE_TAGLINE: 'Partager - Découvrir - Échanger',
     BOT_TOKEN: 'TEST:TOKEN', STORAGE_CHAT_ID: '-1001', ADMIN_TELEGRAM_ID: '555',
     ADMIN_PASSWORD: 'secret-admin', SESSION_SECRET: 'session-secret', WEBHOOK_SECRET: 'hook-secret',
-    CONTACT_INSTAGRAM: 'https://instagram.com/spacebot_demo', CONTACT_WHATSAPP: 'https://wa.me/261340000000',
+    CONTACT_TELEGRAM: 'spacebot_demo', CONTACT_WHATSAPP: 'https://wa.me/261340000000',
     ...over,
   };
 }
