@@ -7,3 +7,6 @@
   Cache-Control: public, max-age=300
 /app.js
   Cache-Control: public, max-age=300
+/sw.js
+  Cache-Control: no-cache
+  Service-Worker-Allowed: /

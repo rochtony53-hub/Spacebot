@@ -364,6 +364,7 @@ async function editPost(request, env, id) {
     pinned: inp.pinned === undefined ? row.pinned : inp.pinned,
   };
   const f = normalizeFields(merged);
+  if (!f.body && !row.media_type) throw new HttpError(400, 'La légende ne peut pas être vide sans photo ni vidéo.');
   await env.DB.prepare('UPDATE posts SET body = ?, category = ?, link_url = ?, link_label = ?, pinned = ? WHERE id = ?')
     .bind(f.body, f.category, f.link_url, f.link_label, f.pinned, id).run();
   const out = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();

@@ -131,8 +131,36 @@
     if (c.instagram) out.push({ label: 'Instagram', icon: 'instagram', href: /^https?:/i.test(c.instagram) ? c.instagram : 'https://instagram.com/' + c.instagram.replace(/^@/, '').replace(/^\/+/, '') });
     return out;
   }
+  // ------------------------------------------------------------ PWA : installer l'application
+  const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+  const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  let deferredInstall = null;
+  window.addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); deferredInstall = e; renderTop(); });
+  window.addEventListener('appinstalled', () => { deferredInstall = null; store.set('sb_installed', String(Date.now())); renderTop(); toast('SpaceBot est installée'); });
+  async function installApp() {
+    if (deferredInstall) {
+      const ev = deferredInstall; deferredInstall = null;
+      try { await ev.prompt(); const r = await ev.userChoice; if (r && r.outcome === 'accepted') store.set('sb_installed', String(Date.now())); } catch { /* ignore */ }
+      renderTop(); return;
+    }
+    const steps = isIOS()
+      ? ["Touchez le bouton Partager (carré avec une flèche) en bas de Safari.", "Choisissez « Sur l'écran d'accueil ».", "Touchez « Ajouter »."]
+      : ["Ouvrez le menu du navigateur (les trois points en haut à droite).", "Touchez « Installer l'application » ou « Ajouter à l'écran d'accueil ».", "Confirmez avec « Installer »."];
+    const box = h('div', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': "Installer l'application" },
+      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '60', height: '60', alt: '', style: 'border-radius:15px' })),
+      h('h3', { text: "Installer l'application" }), h('p', { class: 's', text: 'SpaceBot s\'ouvre comme une application, sans barre de navigateur.' }),
+      h('ol', { class: 'steps' }, steps.map((t) => h('li', { text: t }))),
+      h('button', { class: 'btn', onclick: () => close() }, 'Compris'));
+    const close = openLayer(h('div', { class: 'scrim' }, box));
+  }
+  if ('serviceWorker' in navigator) window.addEventListener('load', () => { navigator.serviceWorker.register('/sw.js').catch(() => {}); });
+
   function renderTop() {
     const box = $('#topActions'); clear(box);
+    if (!isStandalone() && !(Date.now() - (+store.get('sb_installed', 0)) < 14 * 864e5)) {
+      box.append(h('button', { class: 'install', type: 'button', 'aria-label': "Installer l'application", onclick: installApp },
+        ic('arrow-down', 'bob'), h('span', { class: 'full', text: "Installer l'application" }), h('span', { class: 'short', text: 'Installer' })));
+    }
     for (const c of contacts()) {
       box.append(h('a', { class: 'ibtn', href: c.href, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Nous écrire sur ' + c.label, title: c.label }, ic(c.icon)));
     }
@@ -184,6 +212,7 @@
   let routeGen = 0, io;
   function route() {
     closeAll();
+    state.posts.forEach((q) => { if (q._subs) q._subs.clear(); });
     const wantLogin = location.hash === '#admin';
     if (wantLogin) history.replaceState(null, '', '#/');
     const v = parseRoute();
@@ -272,7 +301,18 @@
         p.pinned ? h('div', { class: 'sub' }, ic('pin'), 'Publication épinglée') : null),
       h('button', { class: 'kebab', 'aria-label': 'Plus d\'options', onclick: () => openPostMenu(p, card) }, ic('more'))));
 
-    let likeBtn;
+    // legende au-dessus du media (comme Facebook), "Voir plus" si longue
+    if (p.body) {
+      const cap = h('div', { class: 'cap' }, linkify(p.body));
+      card.append(cap);
+      const long = !open && (p.body.length > 180 || (p.body.match(/\n/g) || []).length >= 4);
+      if (long) {
+        cap.classList.add('clamp');
+        const more = h('button', { class: 'more', text: 'Voir plus', onclick: () => { cap.classList.remove('clamp'); more.remove(); } });
+        card.append(more);
+      }
+    }
+
     if (p.media) card.append(mediaEl(p, () => { if (!p.liked) doLike(p); }));
 
     if (p.link_url) {
@@ -280,28 +320,16 @@
       card.append(h('div', { class: 'cta-wrap' }, h('a', { class: 'cta', href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, ic(p.category === 'apk' ? 'download' : 'link'), h('span', { text: lbl }), ic('chevron'))));
     }
 
-    likeBtn = h('button', { class: 'abtn', 'aria-label': "J'aime", onclick: () => doLike(p) }, ic('heart'));
+    const likeN = h('span', { class: 'cnt' });
+    const cmtN = h('span', { class: 'cnt' });
+    const likeBtn = h('button', { class: 'abtn n', 'aria-label': "J'aime", onclick: () => doLike(p) }, ic('heart'), likeN);
+    const cmtBtn = h('button', { class: 'abtn n', 'aria-label': 'Commenter', onclick: () => openComments(p, card, true) }, ic('comment'), cmtN);
     const saveBtn = h('button', { class: 'abtn', 'aria-label': 'Enregistrer', onclick: () => doSave(p) }, ic('bookmark'));
     card.append(h('div', { class: 'row-actions' },
-      likeBtn,
-      h('button', { class: 'abtn', 'aria-label': 'Commenter', onclick: () => openComments(p, card, true) }, ic('comment')),
+      likeBtn, cmtBtn,
       h('button', { class: 'abtn', 'aria-label': 'Partager', onclick: () => openShare(p) }, ic('send')),
       h('span', { class: 'sp' }), saveBtn));
 
-    const likes = h('div', { class: 'likes' });
-    card.append(likes);
-
-    if (p.body) {
-      const cap = h('div', { class: 'caption' }, h('b', { text: 'SpaceBot' }), h('span', {}, linkify(p.body)));
-      if (!open && p.body.length > 140) {
-        const body = cap.lastChild; const full = Array.from(body.childNodes);
-        const short = p.body.slice(0, 120).replace(/\s+\S*$/, '').replace(/[\s.,;:!?-]+$/, '') + '... ';
-        clear(body); body.append(short);
-        const more = h('button', { class: 'more', text: 'plus', onclick: () => { clear(body); body.append(...full); } });
-        body.append(more);
-      }
-      card.append(cap);
-    }
     const viewAll = h('button', { class: 'viewall', onclick: () => openComments(p, card, false) });
     card.append(viewAll);
     card.append(h('time', { class: 'when-long', text: agoLong(p.created_at), datetime: new Date(p.created_at * 1000).toISOString() }));
@@ -312,15 +340,15 @@
       likeBtn.classList.toggle('liked', !!p.liked);
       likeBtn.setAttribute('aria-pressed', String(!!p.liked));
       saveBtn.classList.toggle('saved', state.saved.has(p.id));
-      likes.textContent = p.likes > 0 ? `${fmt(p.likes)} J'aime` : '';
-      likes.hidden = p.likes <= 0;
+      likeN.textContent = p.likes > 0 ? fmt(p.likes) : '';
+      cmtN.textContent = p.comments > 0 ? fmt(p.comments) : '';
+      likeBtn.setAttribute('aria-label', `J'aime, ${p.likes}`);
+      cmtBtn.setAttribute('aria-label', `Commenter, ${p.comments} commentaire${plural(p.comments, '', 's')}`);
       viewAll.hidden = p.comments <= 0;
       viewAll.textContent = p.comments > 0 ? `Voir ${p.comments > 1 ? 'les ' + fmt(p.comments) + ' commentaires' : 'le commentaire'}` : '';
     };
     refresh();
-    card._like = likeBtn;
     p._subs.add(refresh);
-    new MutationObserver((_, ob) => { if (!document.body.contains(card)) { p._subs.delete(refresh); ob.disconnect(); } }).observe(document.body, { childList: true, subtree: true });
     return card;
   }
   const notify = (p) => p._subs && p._subs.forEach((f) => f());
@@ -449,9 +477,10 @@
     ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); foot.requestSubmit(); } });
 
     const closeBtn = h('button', { class: 'ibtn close', 'aria-label': 'Fermer', onclick: () => close() }, ic('x'));
+    const title = h('span', { text: 'Commentaires' });
     const col = h('div', { class: 'col' },
       h('div', { class: 'sheet-grab' }),
-      h('div', { class: 'sheet-head' }, 'Commentaires', closeBtn),
+      h('div', { class: 'sheet-head' }, title, closeBtn),
       body, sum, err, foot);
     const sheet = h('div', { class: 'sheet' + (wide ? ' wide' : ''), role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Commentaires' });
     if (wide) {
@@ -473,6 +502,7 @@
     function paint() {
       like.classList.toggle('liked', !!p.liked); sv.classList.toggle('saved', state.saved.has(p.id));
       lk.textContent = p.likes > 0 ? `${fmt(p.likes)} J'aime` : 'Soyez le premier à aimer';
+      title.textContent = p.comments > 0 ? `Commentaires (${fmt(p.comments)})` : 'Commentaires';
     }
     paint(); p._subs.add(paint);
 
@@ -559,6 +589,7 @@
     const btn = (label, fn, cls) => h('button', { class: cls || '', onclick: () => { close(); fn && fn(); } }, label);
     const items = [];
     if (state.admin) {
+      items.push(btn('Modifier', () => openEdit(p), 'bold'));
       items.push(btn('Supprimer', async () => {
         if (!confirm('Supprimer définitivement cette publication ?')) return;
         try { await api('/api/admin/posts/' + p.id, { method: 'DELETE' }); card.remove(); toast('Publication supprimée'); } catch (e) { toast(e.message, true); }
@@ -599,6 +630,47 @@
     state.token = ''; state.admin = false; store.del('sb_admin');
     toast(expired ? 'Session expirée. Reconnectez-vous.' : 'Déconnecté', !!expired);
     renderTop(); route();
+  }
+
+
+  // ------------------------------------------------------------ admin : modifier une publication
+  function openEdit(p) {
+    if (!state.admin) return;
+    let apk = p.category === 'apk', pin = !!p.pinned, busy = false;
+    const cap = h('textarea', { class: 'field', maxlength: '4000', 'aria-label': 'Légende' });
+    cap.value = p.body || '';
+    const lurl = h('input', { class: 'field', type: 'url', inputmode: 'url', placeholder: 'Lien du bouton (https://...)', 'aria-label': 'Lien' });
+    lurl.value = p.link_url || '';
+    const llbl = h('input', { class: 'field', type: 'text', maxlength: '60', placeholder: 'Texte du bouton', 'aria-label': 'Texte du bouton' });
+    llbl.value = p.link_label || '';
+    const sw = (label, icon, get, set) => {
+      const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(get()), 'aria-label': label });
+      b.onclick = () => { const v = !get(); set(v); b.setAttribute('aria-checked', String(v)); };
+      return h('div', { class: 'switch' }, h('span', { class: 't' }, ic(icon, 'sm'), label), b);
+    };
+    const err = h('div', { class: 'err' });
+    const save = h('button', { class: 'post-btn', type: 'submit' }, 'Enregistrer');
+    const form = h('form', { class: 'create', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Modifier la publication', novalidate: true },
+      h('div', { class: 'create-head' }, h('button', { type: 'button', class: 'ibtn', 'aria-label': 'Fermer', onclick: () => close() }, ic('x')), h('span', { text: 'Modifier la publication' }), save),
+      h('div', { class: 'create-body' }, cap,
+        h('div', { class: 'two' }, lurl, llbl),
+        sw('Publication APK', 'download', () => apk, (v) => { apk = v; if (v && !llbl.value) llbl.value = 'Lien APK'; }),
+        sw('Épingler en haut', 'pin', () => pin, (v) => { pin = v; }),
+        err, h('div', { class: 'hint', text: 'La photo ou la vidéo ne peut pas être changée : supprimez puis republiez.' })));
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault(); if (busy) return; err.textContent = '';
+      const text = cap.value.trim();
+      busy = true; save.disabled = true;
+      try {
+        const d = await api('/api/admin/posts/' + p.id, { method: 'PATCH', body: { body: text, category: apk ? 'apk' : 'info', pinned: pin, link_url: lurl.value.trim(), link_label: lurl.value.trim() ? llbl.value.trim() : '' } });
+        state.posts.set(d.post.id, d.post);
+        close(); toast('Publication modifiée'); route();
+      } catch (e) {
+        err.textContent = e.message;
+      } finally { busy = false; save.disabled = false; }
+    });
+    const close = openLayer(h('div', { class: 'scrim sheetish' }, form));
+    setTimeout(() => cap.focus(), 40);
   }
 
   function openCreate() {

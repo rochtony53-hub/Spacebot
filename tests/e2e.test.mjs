@@ -158,6 +158,13 @@ check('commentaire supprime + compteur', (await jcall('/api/posts/2')).d.post.co
 // ---- edition + suppression post
 r = await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'Modifie', pinned: true }) });
 check('edition', r.d.post.body === 'Modifie' && r.d.post.pinned);
+r = await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'Modifie 2', category: 'apk', link_url: 'https://exemple.com/a.apk', link_label: 'Telecharger', pinned: false }) });
+check('edition : lien + categorie', r.d.post.link_url === 'https://exemple.com/a.apk' && r.d.post.category === 'apk' && !r.d.post.pinned);
+r = await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ link_url: '', link_label: '', category: 'info' }) });
+check('edition : lien efface', !r.d.post.link_url && r.d.post.category === 'info' && r.d.post.body === 'Modifie 2');
+r = await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ link_url: 'javascript:alert(1)' }) });
+check('edition : lien invalide refuse', r.r.status === 400);
+check('edition sans jeton refusee', (await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: '{}' })).r.status === 401);
 await jcall('/api/admin/posts/2', { method: 'DELETE', headers: H });
 check('suppression post', (await jcall('/api/posts/2')).r.status === 404 && (await jcall('/api/posts/2/comments')).d.comments.length === 0);
 
