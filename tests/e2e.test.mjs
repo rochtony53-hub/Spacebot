@@ -108,8 +108,6 @@ r = await post('/api/posts/2/comments', { author: 'Bot', body: 'visitez http://s
 check('lien interdit dans commentaire', r.r.status === 400);
 r = await post('/api/posts/2/comments', { author: 'Bot', body: 'salut', website: 'http://x' });
 check('honeypot : silencieux mais non enregistre', r.r.status === 200 && (await jcall('/api/posts/2/comments')).d.comments.length === 1);
-r = await post('/api/posts/2/comments', { author: 'A', body: 'x' });
-check('pseudo trop court', r.r.status === 400);
 r = await post('/api/posts/2/comments', { author: 'Rabe', body: '<script>alert(1)</script>' });
 check('HTML stocke tel quel (echappe a l\'affichage)', r.r.status === 201 && r.d.comment.body.includes('<script>'));
 r = await post('/api/posts/9999/comments', { author: 'Rabe', body: 'ok' });
@@ -154,6 +152,9 @@ const cid = (await jcall('/api/posts/2/comments')).d.comments[0].id;
 check('suppression commentaire sans jeton', (await jcall('/api/admin/comments/' + cid, { method: 'DELETE' })).r.status === 401);
 await jcall('/api/admin/comments/' + cid, { method: 'DELETE', headers: H });
 check('commentaire supprime + compteur', (await jcall('/api/posts/2')).d.post.comments === 3);
+r = await post('/api/posts/3/comments', { author: '', body: 'sans pseudo' }, { 'CF-Connecting-IP': '9.9.9.9' });
+check('sans pseudo : user + chiffres', r.r.status === 201 && /^user\d{4}$/.test(r.d.comment.author));
+await jcall('/api/admin/comments/' + r.d.comment.id, { method: 'DELETE', headers: H });
 
 // ---- edition + suppression post
 r = await jcall('/api/admin/posts/2', { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'Modifie', pinned: true }) });

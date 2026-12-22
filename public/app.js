@@ -307,8 +307,13 @@
       card.append(cap);
       const long = !open && (p.body.length > 180 || (p.body.match(/\n/g) || []).length >= 4);
       if (long) {
-        cap.classList.add('clamp');
-        const more = h('button', { class: 'more', text: 'Voir plus', onclick: () => { cap.classList.remove('clamp'); more.remove(); } });
+        cap.classList.add('clamp', 'hasmore');
+        const more = h('button', { class: 'more', type: 'button', text: 'Voir plus' });
+        more.onclick = () => {
+          const open2 = cap.classList.toggle('clamp');
+          more.textContent = open2 ? 'Voir plus' : 'Voir moins';
+          more.setAttribute('aria-expanded', String(!open2));
+        };
         card.append(more);
       }
     }
@@ -530,7 +535,7 @@
     foot.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const text = ta.value.trim(); if (!text) return;
-      if (!state.pseudo) { const n = await askPseudo(); paintAv(); if (!n) return; }
+      if (!state.pseudo) { state.pseudo = 'user' + String(Math.floor(1000 + Math.random() * 9000)); store.set('sb_pseudo', state.pseudo); paintAv(); }
       send.disabled = true; err.hidden = true;
       try {
         const d = await api(`/api/posts/${p.id}/comments`, { method: 'POST', body: { author: state.pseudo, body: text, website: hp.value } });

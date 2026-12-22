@@ -243,9 +243,9 @@ async function addComment(request, env, postId) {
     throw new HttpError(400, 'Requête invalide.');
   }
   if (b.website) return json({ ok: true }); // piege a robots : on fait semblant que c'est passe
-  const author = cleanText(b.author, 30).replace(/\n/g, ' ');
+  let author = cleanText(b.author, 30).replace(/\n/g, ' ');
   const body = cleanText(b.body, 500);
-  if (author.length < 2) throw new HttpError(400, 'Entrez un pseudo (2 caractères minimum).');
+  if (author.length < 2) author = 'user' + (1000 + Math.floor(Math.random() * 9000)); // sans pseudo : user + chiffres
   if (!body) throw new HttpError(400, 'Écrivez un commentaire.');
   if (/https?:\/\/|www\.|\.(com|net|org|mg|xyz|ru|cn)\b/i.test(body)) {
     throw new HttpError(400, 'Les liens ne sont pas autorisés dans les commentaires.');

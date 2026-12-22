@@ -256,11 +256,12 @@ body.is-admin #feed{margin:0 auto}
 .sheet.short .sheet-body{padding:0}
 
 /* ---------- legende au-dessus du media (style Facebook) ---------- */
-.cap{padding:0 2px 10px;font-size:15px;line-height:1.45;white-space:pre-wrap;font-weight:700;color:#050505}
-.cap a,.cap .tag{color:#0866ff;font-weight:700;text-decoration:none;word-break:break-all}
+.cap{padding:0 2px 10px;font-size:15px;line-height:1.45;white-space:pre-wrap;font-weight:600;color:#050505}
+.cap a,.cap .tag{color:#0866ff;font-weight:600;text-decoration:none;word-break:break-all}
 .cap a:hover,.cap .tag:hover{text-decoration:underline}
-.cap.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden}
-.post > .more{display:block;border:0;background:none;color:var(--muted);font-weight:600;padding:0 2px 10px;margin-top:-4px}
+.cap.hasmore{padding-bottom:2px}
+.cap.clamp{display:-webkit-box;-webkit-line-clamp:4;-webkit-box-orient:vertical;overflow:hidden;padding-bottom:0}
+.post > .more{display:block;border:0;background:none;color:var(--muted);font-weight:600;padding:4px 2px 10px;margin-top:0;font-size:15px}
 .post > .more:hover{text-decoration:underline}
 .post-head{padding-bottom:8px}
 @media(max-width:819px){.cap{padding-left:12px;padding-right:12px}.post > .more{padding-left:12px;padding-right:12px}}
@@ -285,15 +286,15 @@ body.is-admin #feed{margin:0 auto}
 .steps{margin:0 0 16px;padding-left:20px;color:var(--ink)}
 .steps li{margin:8px 0}
 
-/* ---------- icones et legende en gras + liens bleu vif (style Facebook) ---------- */
-.ic{stroke-width:2.4}
-.abtn .ic{stroke-width:2.7}
-.abtn .cnt{font-weight:700}
-.caption,.caption b{font-weight:700}
-.caption a,.caption .tag{color:#0866ff;font-weight:700}
-.post-menu-edit{font-weight:700}
+/* ---------- icones arrondies, legende semi-grasse, liens bleu vif (style Facebook) ---------- */
+.ic{stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.abtn .ic{stroke-width:2.2}
+.abtn .cnt{font-weight:600}
+.caption,.caption b{font-weight:600}
+.caption a,.caption .tag{color:#0866ff;font-weight:600}
 .dlg-list button.bold{font-weight:700}
 .brand{min-width:0;flex:none}
 .brand-text{white-space:nowrap}
 @media(max-width:560px){.install .ic{width:18px;height:18px}.install{height:34px;font-size:12.5px}.top-in .ibtn{width:38px}.top-in{gap:2px}}
 @media(max-width:420px){.brand-icon + .brand-text{font-size:23px}}
+.install .ic{stroke-width:2.4}
