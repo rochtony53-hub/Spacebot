@@ -184,6 +184,47 @@ check('webhook : reponse avec lien', tgm.sent.at(-1).text.includes('/p/'));
 await hook({ message: { chat: { id: 555 }, from: { id: 555 }, video: { file_id: 'V_xxxxxxxxxxxxxxxxxxxxxxxxx', width: 1, height: 1, duration: 1, file_size: 50 * 1024 * 1024 } } });
 check('webhook : video trop lourde refusee', /trop lourd/i.test(tgm.sent.at(-1).text));
 
+// ---- tutoriels, applications (APK groupes par nom), miniature de video
+const jpg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 0xff, 0xd9]);
+fd = new FormData();
+fd.append('body', 'Comment installer AFree'); fd.append('category', 'tuto'); fd.append('title', 'Installer AFree');
+fd.append('file', new File([vid], 't.mp4', { type: 'video/mp4' }));
+fd.append('cover', new File([jpg], 'c.jpg', { type: 'image/jpeg' }));
+r = await jcall('/api/admin/posts', { method: 'POST', headers: H, body: fd });
+check('tuto video + miniature personnalisee', r.r.status === 201 && r.d.post.category === 'tuto' && r.d.post.title === 'Installer AFree' && r.d.post.media.thumb);
+const tutoId = r.d.post.id;
+mr = await call(`/media/${tutoId}/thumb`);
+const tb = new Uint8Array(await mr.arrayBuffer());
+check('miniature personnalisee servie', mr.status === 200 && tb.length === jpg.length && tb[0] === 0xff);
+r = await jcall('/api/posts?type=tuto');
+check('filtre tuto', r.d.posts.length === 1 && r.d.posts[0].id === tutoId);
+fd = new FormData(); fd.append('body', 'x'); fd.append('file', new File([vid], 't.mp4', { type: 'video/mp4' })); fd.append('cover', new File([png], 'c.gif', { type: 'image/gif' }));
+r = await jcall('/api/admin/posts', { method: 'POST', headers: H, body: fd });
+check('miniature de mauvais format refusee', r.r.status === 415);
+// changer la miniature d'une video existante
+fd = new FormData(); fd.append('cover', new File([new Uint8Array([0xff, 0xd8, 0xff, 0xd9, 9, 9])], 'n.jpg', { type: 'image/jpeg' }));
+r = await jcall(`/api/admin/posts/${tutoId}`, { method: 'PATCH', headers: H, body: fd });
+mr = await call(`/media/${tutoId}/thumb`);
+check('miniature modifiee', r.r.status === 200 && (await mr.arrayBuffer()).byteLength === 6 && r.d.post.body === 'Comment installer AFree' && r.d.post.title === 'Installer AFree');
+for (const [b, t, l] of [['AFree 1.6.0 est dispo #apk', '', 'https://e.com/1.apk'], ['Mise a jour AFree 1.7.0', 'AFree', 'https://e.com/2.apk'], ['One Space v2.0', 'One Space', 'https://e.com/3.apk']]) {
+  r = await post('/api/admin/posts', { body: b, category: 'apk', title: t, link_url: l, link_label: 'APK' }, H);
+}
+r = await jcall('/api/apps');
+const names = r.d.apps.map((a) => a.name + ':' + a.count);
+check('apps groupees par nom', r.d.apps.some((a) => a.name === 'AFree' && a.count >= 2) && r.d.apps.some((a) => a.name === 'One Space' && a.count === 1), names.join(','));
+const af = r.d.apps.find((a) => a.name === 'AFree');
+check('app : derniere version en tete', af.latest.link_url === 'https://e.com/2.apk' && af.updates === af.count - 1);
+r = await jcall('/api/apps/' + af.key);
+check('detail app : versions recentes d abord', r.r.status === 200 && r.d.posts[0].link_url === 'https://e.com/2.apk' && r.d.posts.length === af.count);
+check('app inconnue = 404', (await jcall('/api/apps/nexiste-pas')).r.status === 404);
+r = await jcall(`/api/admin/posts/${tutoId}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ title: '' }) });
+check('titre efface', r.d.post.title === null);
+await hook({ message: { chat: { id: 555 }, from: { id: 555 }, message_id: 8, text: 'Premier cours #tuto\ntitre: Cours 1' } });
+const tt = (await jcall('/api/posts?type=tuto')).d.posts.find((p) => p.body.startsWith('Premier cours'));
+check('webhook : #tuto + titre:', tt && tt.category === 'tuto' && tt.title === 'Cours 1' && !/titre:/.test(tt.body));
+await hook({ message: { chat: { id: 555 }, from: { id: 555 }, message_id: 9, text: 'AFree 1.8 #apk\napp: AFree\nlien: https://e.com/9.apk | APK' } });
+check('webhook : app: regroupe', (await jcall('/api/apps')).d.apps.find((a) => a.name === 'AFree').count === af.count + 1);
+
 tgm.restore();
 console.log(`E2E Worker : ${total} verifications, ${fails} echec(s)`);
 process.exit(fails ? 1 : 0);

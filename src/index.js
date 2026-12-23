@@ -5,7 +5,7 @@ import {
 } from './util.js';
 import { checkPassword, makeToken, isAdmin, requireAdmin } from './auth.js';
 import {
-  tg, storeUpload, resolveFilePath, downloadUrl, typeFromPath, fromPhotoResult, fromVideoResult, MAX_VIDEO, MAX_DOC,
+  tg, storeUpload, storeCover, resolveFilePath, downloadUrl, typeFromPath, fromPhotoResult, fromVideoResult, MAX_VIDEO, MAX_DOC,
 } from './telegram.js';
 
 const MAX_BODY = 4000;
@@ -35,6 +35,8 @@ function pubPost(r, liked = false) {
     id: r.id,
     body: r.body,
     category: r.category,
+    title: r.title || null,
+    app: r.category === 'apk' ? appName(r) : null,
     link_url: r.link_url || null,
     link_label: r.link_label || null,
     media: r.media_type
@@ -55,6 +57,53 @@ function pubPost(r, liked = false) {
     liked,
     created_at: r.created_at,
   };
+}
+
+// Nom d'application : titre saisi par l'admin, sinon deduit de la premiere ligne de la legende.
+function appName(r) {
+  const t = cleanText(r.title || '', 60).replace(/\n/g, ' ').trim();
+  if (t) return t;
+  const first = String(r.body || '').split('\n').map((s) => s.trim()).find(Boolean) || '';
+  let s = first
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/#[\p{L}\p{N}_]+/gu, ' ')
+    .replace(/\b(mise\s+à\s+jour|mise\s+a\s+jour|nouvelle\s+version|update|version|maj)\b/gi, ' ')
+    .replace(/\bv?\d+(?:\.\d+){1,3}\b.*$/i, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+  s = s.split(/\s+/).slice(0, 4).join(' ').slice(0, 40).trim();
+  return s || 'Application';
+}
+const appKey = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, '-') || 'application';
+
+async function apkGroups(env) {
+  const { results } = await env.DB.prepare("SELECT * FROM posts WHERE category = 'apk' ORDER BY id DESC LIMIT 300").all();
+  const groups = new Map();
+  for (const r of results) {
+    const name = appName(r);
+    const key = appKey(name);
+    if (!groups.has(key)) groups.set(key, { key, name, rows: [] });
+    groups.get(key).rows.push(r);
+  }
+  return [...groups.values()];
+}
+
+async function listApps(env) {
+  const groups = await apkGroups(env);
+  return json({
+    apps: groups.map((g) => ({
+      key: g.key, name: g.name, count: g.rows.length, updates: g.rows.length - 1,
+      latest: pubPost(g.rows[0]),
+    })),
+  });
+}
+
+async function appDetail(request, env, key) {
+  const g = (await apkGroups(env)).find((x) => x.key === key);
+  if (!g) throw new HttpError(404, 'Application introuvable.');
+  const rows = g.rows.slice(0, 30);
+  const liked = await likedSet(env, request, rows.map((r) => r.id));
+  return json({ app: { key: g.key, name: g.name, count: g.rows.length }, posts: rows.map((r) => pubPost(r, liked.has(r.id))) });
 }
 
 function pubComment(r) {
@@ -118,6 +167,9 @@ async function api(request, env, ctx, url, p) {
     const row = await env.DB.prepare('SELECT shares FROM posts WHERE id = ?').bind(+m[1]).first();
     return json({ shares: row ? row.shares : 0 });
   }
+
+  if (p === '/api/apps' && method === 'GET') return listApps(env);
+  if ((m = /^\/api\/apps\/([^/]+)$/.exec(p)) && method === 'GET') return appDetail(request, env, decodeURIComponent(m[1]));
 
   if (p === '/api/trending' && method === 'GET') return trending(env);
 
@@ -193,6 +245,7 @@ async function listPosts(request, env, url) {
   if (type === 'photo') where.push("media_type = 'photo'");
   else if (type === 'video') where.push("media_type = 'video'");
   else if (type === 'apk') where.push("category = 'apk'");
+  else if (type === 'tuto') where.push("category = 'tuto'");
   else if (type === 'info') where.push("category = 'info'");
   if (q) {
     where.push("body LIKE ? ESCAPE '\\'");
@@ -313,11 +366,13 @@ async function readPostInput(request) {
       link_url: fd.get('link_url'),
       link_label: fd.get('link_label'),
       pinned: fd.get('pinned'),
+      title: fd.get('title'),
       file: f && typeof f === 'object' && f.size > 0 ? f : null,
+      cover: (() => { const c = fd.get('cover'); return c && typeof c === 'object' && c.size > 0 ? c : null; })(),
     };
   }
   const j = await request.json().catch(() => ({}));
-  return { ...j, file: null };
+  return { ...j, file: null, cover: null };
 }
 
 function normalizeFields(inp) {
@@ -325,9 +380,10 @@ function normalizeFields(inp) {
   const link_url = inp.link_url ? safeUrl(inp.link_url) : null;
   if (inp.link_url && !link_url) throw new HttpError(400, 'Lien invalide (http:// ou https:// requis).');
   const link_label = inp.link_label ? cleanText(inp.link_label, 60).replace(/\n/g, ' ') : null;
-  const category = inp.category === 'apk' ? 'apk' : 'info';
+  const category = inp.category === 'apk' ? 'apk' : inp.category === 'tuto' ? 'tuto' : 'info';
+  const title = inp.title ? cleanText(inp.title, 60).replace(/\n/g, ' ').trim() || null : null;
   const pinned = inp.pinned === true || inp.pinned === '1' || inp.pinned === 'true' || inp.pinned === 1 ? 1 : 0;
-  return { body, link_url, link_label, category, pinned };
+  return { body, link_url, link_label, category, pinned, title };
 }
 
 const MEDIA_COLS = ['media_type', 'media_file_id', 'media_thumb_id', 'media_mime', 'media_w', 'media_h', 'media_size', 'media_duration', 'tg_message_id'];
@@ -336,9 +392,9 @@ async function insertPost(env, f, media) {
   const m = media || {};
   const t = now();
   const res = await env.DB.prepare(
-    `INSERT INTO posts (body, category, link_url, link_label, pinned, ${MEDIA_COLS.join(', ')}, created_at)
-     VALUES (?, ?, ?, ?, ?, ${MEDIA_COLS.map(() => '?').join(', ')}, ?)`
-  ).bind(f.body, f.category, f.link_url, f.link_label, f.pinned, ...MEDIA_COLS.map((c) => m[c] ?? null), t).run();
+    `INSERT INTO posts (body, category, link_url, link_label, pinned, title, ${MEDIA_COLS.join(', ')}, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ${MEDIA_COLS.map(() => '?').join(', ')}, ?)`
+  ).bind(f.body, f.category, f.link_url, f.link_label, f.pinned, f.title, ...MEDIA_COLS.map((c) => m[c] ?? null), t).run();
   const id = res.meta.last_row_id;
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
 }
@@ -348,6 +404,7 @@ async function createPost(request, env) {
   const f = normalizeFields(inp);
   if (!f.body && !inp.file) throw new HttpError(400, 'Écrivez un texte ou ajoutez une photo / vidéo.');
   const media = inp.file ? await storeUpload(env, inp.file, f.body.slice(0, 200)) : null;
+  if (media && media.media_type === 'video' && inp.cover) media.media_thumb_id = await storeCover(env, inp.cover);
   const row = await insertPost(env, f, media);
   return json({ post: pubPost(row) }, 201);
 }
@@ -359,14 +416,19 @@ async function editPost(request, env, id) {
   const merged = {
     body: inp.body ?? row.body,
     category: inp.category ?? row.category,
-    link_url: inp.link_url === undefined ? row.link_url : inp.link_url,
-    link_label: inp.link_label === undefined ? row.link_label : inp.link_label,
-    pinned: inp.pinned === undefined ? row.pinned : inp.pinned,
+    link_url: inp.link_url == null ? row.link_url : inp.link_url,
+    link_label: inp.link_label == null ? row.link_label : inp.link_label,
+    pinned: inp.pinned == null ? row.pinned : inp.pinned,
+    title: inp.title === undefined || inp.title === null ? row.title : inp.title,
   };
   const f = normalizeFields(merged);
   if (!f.body && !row.media_type) throw new HttpError(400, 'La légende ne peut pas être vide sans photo ni vidéo.');
-  await env.DB.prepare('UPDATE posts SET body = ?, category = ?, link_url = ?, link_label = ?, pinned = ? WHERE id = ?')
-    .bind(f.body, f.category, f.link_url, f.link_label, f.pinned, id).run();
+  await env.DB.prepare('UPDATE posts SET body = ?, category = ?, link_url = ?, link_label = ?, pinned = ?, title = ? WHERE id = ?')
+    .bind(f.body, f.category, f.link_url, f.link_label, f.pinned, f.title, id).run();
+  if (inp.cover && row.media_type === 'video') {
+    const thumb = await storeCover(env, inp.cover);
+    await env.DB.prepare('UPDATE posts SET media_thumb_id = ? WHERE id = ?').bind(thumb, id).run();
+  }
   const out = await env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
   return json({ post: pubPost(out) });
 }
@@ -404,7 +466,8 @@ async function telegramWebhook(request, env) {
     await reply(env, chat,
       'Envoyez une photo ou une vidéo (20 Mo max) avec une légende : elle devient une publication.\n' +
       'Pour un bouton lien, mettez en DERNIÈRE ligne :\nlien: https://exemple.com/app.apk | Télécharger l’APK\n' +
-      'Ajoutez #apk dans la légende pour la classer dans « APK & Applications ».');
+      'Ajoutez #apk dans la légende pour la classer dans « Application », ou #tuto pour « Vidéo tuto ».\n' +
+      'Ligne facultative « app: Nom » : nom de l’application (les mises à jour du même nom sont regroupées).');
     return json({ ok: true });
   }
 
@@ -428,9 +491,17 @@ async function telegramWebhook(request, env) {
       return json({ ok: true });
     }
     const parsed = parseLinkLine(text);
+    // ligne facultative "app: Nom" ou "titre: Nom" => nom de l'application / titre du tuto
+    let title = null;
+    const bodyLines = parsed.body.split('\n').filter((ln) => {
+      const mt = /^\s*(?:app|titre|title)\s*:\s*(.{1,60})\s*$/i.exec(ln);
+      if (mt && !title) { title = mt[1]; return false; }
+      return true;
+    });
+    const cleanBody = bodyLines.join('\n').trim();
     const f = normalizeFields({
-      body: parsed.body, link_url: parsed.link_url, link_label: parsed.link_label,
-      category: /(^|\s)#apk\b/i.test(parsed.body) ? 'apk' : 'info', pinned: 0,
+      body: cleanBody, link_url: parsed.link_url, link_label: parsed.link_label, title,
+      category: /(^|\s)#apk\b/i.test(cleanBody) ? 'apk' : /(^|\s)#tuto(riel)?\b/i.test(cleanBody) ? 'tuto' : 'info', pinned: 0,
     });
     if (!f.body && !media) {
       await reply(env, chat, 'Message vide : envoyez du texte, une photo ou une vidéo.');

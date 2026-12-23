@@ -96,7 +96,7 @@
   // ------------------------------------------------------------ etat / API
   const state = {
     cfg: {}, admin: false, token: store.get('sb_admin') || '',
-    voter: store.get('sb_voter'), saved: new Set(), pseudo: store.get('sb_pseudo') || '',
+    voter: store.get('sb_voter'), saved: new Set(), pseudo: '',
     posts: new Map(), view: null, cursor: null, loading: false, done: false, gen: 0,
   };
   if (!state.voter) {
@@ -147,7 +147,7 @@
       ? ["Touchez le bouton Partager (carré avec une flèche) en bas de Safari.", "Choisissez « Sur l'écran d'accueil ».", "Touchez « Ajouter »."]
       : ["Ouvrez le menu du navigateur (les trois points en haut à droite).", "Touchez « Installer l'application » ou « Ajouter à l'écran d'accueil ».", "Confirmez avec « Installer »."];
     const box = h('div', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': "Installer l'application" },
-      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '60', height: '60', alt: '', style: 'border-radius:15px' })),
+      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '60', height: '60', alt: '' })),
       h('h3', { text: "Installer l'application" }), h('p', { class: 's', text: 'SpaceBot s\'ouvre comme une application, sans barre de navigateur.' }),
       h('ol', { class: 'steps' }, steps.map((t) => h('li', { text: t }))),
       h('button', { class: 'btn', onclick: () => close() }, 'Compris'));
@@ -169,20 +169,32 @@
 
   // ------------------------------------------------------------ navigation (admin uniquement)
   const go = (hash) => { if (location.hash === hash) route(); else location.hash = hash; };
+  function renderFbar() {
+    const fb = $('#fbar'); clear(fb);
+    fb.hidden = state.admin;
+    if (state.admin) return;
+    const cur = state.view ? state.view.key : '';
+    const items = [['tuto', 'Vidéo tuto', 'tuto', '#/tuto'], ['apps', 'Application', 'apps', '#/apps']];
+    for (const [key, label, icon, hash] of items) {
+      const on = cur === key || (key === 'apps' && cur === 'app');
+      fb.append(h('button', { type: 'button', class: on ? 'on' : '', 'aria-current': on ? 'page' : false, onclick: () => go(on && cur === key ? '#/' : hash) }, ic(icon), h('span', { text: label })));
+    }
+  }
   function renderAdminNav() {
     const side = $('#side'), bn = $('#bottomnav');
     document.body.classList.toggle('is-admin', state.admin);
+    renderFbar();
     side.hidden = !state.admin; bn.hidden = !state.admin;
     clear(side); clear(bn);
     if (!state.admin) return;
     const cur = state.view ? state.view.key : '';
-    const items = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['video', 'Vidéos', 'video', '#/videos'], ['apk', 'APK', 'download', '#/apk']];
+    const items = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['video', 'Vidéos', 'video', '#/videos'], ['tuto', 'Tuto', 'tuto', '#/tuto'], ['apk', 'APK', 'download', '#/apk']];
     side.append(h('div', { class: 'nav-tag', text: 'Espace administrateur' }));
     for (const [key, label, icon, hash] of items) side.append(h('button', { class: 'nav-item' + (cur === key ? ' on' : ''), onclick: () => go(hash) }, ic(icon), label));
     side.append(h('button', { class: 'nav-item', onclick: openCreate }, ic('plus'), 'Créer'));
     side.append(h('div', { class: 'nav-sp' }));
     side.append(h('button', { class: 'nav-item', onclick: () => adminOut() }, ic('logout'), 'Se déconnecter'));
-    const mob = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['create', 'Créer', 'plus'], ['video', 'Vidéos', 'video', '#/videos'], ['apk', 'APK', 'download', '#/apk']];
+    const mob = [['home', 'Accueil', 'home', '#/'], ['photo', 'Photos', 'image', '#/photos'], ['create', 'Créer', 'plus'], ['video', 'Vidéos', 'video', '#/videos'], ['tuto', 'Tuto', 'tuto', '#/tuto'], ['apk', 'APK', 'download', '#/apk']];
     for (const [key, label, icon, hash] of mob) {
       bn.append(h('button', { class: cur === key ? 'on' : '', 'aria-label': label, onclick: () => (key === 'create' ? openCreate() : go(hash)) }, ic(icon)));
     }
@@ -196,6 +208,9 @@
       case 'photos': return { key: 'photo', type: 'photo', title: 'Photos', back: !state.admin };
       case 'videos': return { key: 'video', type: 'video', title: 'Vidéos', back: !state.admin };
       case 'apk': return { key: 'apk', type: 'apk', title: 'APK et applications', back: !state.admin };
+      case 'tuto': return { key: 'tuto', type: 'tuto', title: 'Vidéo tuto', back: true };
+      case 'apps': return { key: 'apps', title: 'Application', back: true };
+      case 'app': return { key: 'app', arg, title: 'Application', back: true };
       case 'tag': return { key: 'tag', tag: arg, title: '#' + arg, back: true };
       case 'post': return { key: 'post', id: +arg || 0, title: 'Publication', back: true };
       default: return { key: 'home' };
@@ -229,6 +244,8 @@
     }
     if (wantLogin) openLogin();
     if (v.key === 'post') return loadSingle(v.id);
+    if (v.key === 'apps') return loadApps();
+    if (v.key === 'app') return loadApp(v.arg);
     feed.append(h('div', { id: 'list' }), h('div', { id: 'sentinel', style: 'height:1px' }));
     if (io) io.disconnect();
     if ('IntersectionObserver' in window) { io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) loadMore(); }, { rootMargin: '700px' }); io.observe($('#sentinel')); }
@@ -267,6 +284,64 @@
       if (gen === state.gen) { state.loading = false; const s = $('#sentinel'); if (s && io && !state.done) { io.unobserve(s); io.observe(s); } }
     }
   }
+  // ------------------------------------------------------------ pages "Application" (APK regroupes par nom)
+  const appTile = (name, p, big) => {
+    const m = p && p.media;
+    const src = m ? (m.type === 'photo' ? (m.thumb || m.url) : m.thumb) : null;
+    const t = h('span', { class: 'app-ic' + (big ? ' big' : ''), style: src ? false : `background:${colorOf(name)}` });
+    if (src) t.append(h('img', { src, alt: '', loading: 'lazy' })); else t.textContent = name.trim()[0] ? name.trim()[0].toUpperCase() : 'A';
+    return t;
+  };
+  const dlBtn = (p, cls) => (p && p.link_url
+    ? h('a', { class: 'app-dl ' + (cls || ''), href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow', onclick: (e) => e.stopPropagation() }, ic('download', 'sm'), 'Télécharger')
+    : null);
+  async function loadApps() {
+    const gen = state.gen, feed = $('#feed');
+    const box = h('div', { class: 'apps' }, ...skeletons(1));
+    feed.append(box);
+    try {
+      const d = await api('/api/apps');
+      if (gen !== state.gen) return;
+      clear(box);
+      if (!d.apps.length) { box.append(h('div', { class: 'empty' }, h('img', { src: '/icon-96.png', alt: '' }), h('h3', { text: 'Aucune application' }), h('p', { text: 'Les applications publiées par SpaceBot apparaîtront ici.' }))); return; }
+      for (const a of d.apps) {
+        const l = a.latest;
+        const row = h('div', { class: 'app-row', role: 'link', tabindex: '0', onclick: () => go('#/app/' + encodeURIComponent(a.key)), onkeydown: (e) => { if (e.key === 'Enter') go('#/app/' + encodeURIComponent(a.key)); } },
+          appTile(a.name, l),
+          h('div', { class: 'app-meta' },
+            h('b', { text: a.name }),
+            h('span', { text: 'Mise à jour ' + agoShort(l.created_at) + (a.count > 1 ? ' · ' + a.count + ' versions' : '') })),
+          dlBtn(l) || ic('chevron'));
+        box.append(row);
+      }
+    } catch (e) {
+      if (gen !== state.gen) return;
+      clear(box); box.append(h('div', { class: 'empty' }, h('h3', { text: 'Chargement impossible' }), h('p', { text: e.message })));
+    }
+  }
+  async function loadApp(key) {
+    const gen = state.gen, feed = $('#feed');
+    const box = h('div', { class: 'app-page' }, ...skeletons(1));
+    feed.append(box);
+    try {
+      const d = await api('/api/apps/' + encodeURIComponent(key));
+      if (gen !== state.gen) return;
+      clear(box);
+      document.title = d.app.name + ' | ' + (state.cfg.name || 'SpaceBot');
+      const first = d.posts[0];
+      box.append(h('div', { class: 'app-hero' }, appTile(d.app.name, first, true),
+        h('div', { class: 'app-meta' }, h('h2', { text: d.app.name }), h('span', { text: d.app.count + ' version' + plural(d.app.count, '', 's') }), h('span', { text: 'Mise à jour ' + agoShort(first.created_at) })),
+        dlBtn(first, 'lg')));
+      d.posts.forEach((p, i) => {
+        state.posts.set(p.id, p);
+        box.append(h('div', { class: 'ver-tag' + (i === 0 ? ' new' : '') }, ic(i === 0 ? 'check-circle' : 'refresh', 'sm'), i === 0 ? 'Dernière version' : 'Ancienne version'), postCard(p));
+      });
+    } catch (e) {
+      if (gen !== state.gen) return;
+      clear(box); box.append(h('div', { class: 'empty' }, h('h3', { text: 'Application introuvable' }), h('p', { text: e.message }),
+        h('button', { class: 'btn', onclick: () => go('#/apps') }, 'Voir les applications')));
+    }
+  }
   const emptyBox = () => h('div', { class: 'empty' }, h('img', { src: '/icon-96.png', alt: '' }), h('h3', { text: 'Aucune publication' }), h('p', { text: 'Revenez bientôt pour de nouvelles publications.' }));
 
   async function loadSingle(id) {
@@ -300,6 +375,10 @@
         h('div', { class: 'who-line' }, h('b', { text: 'SpaceBot' }), ic('verified', 'vf'), h('span', { class: 'dot', text: '•' }), h('span', { class: 'when', text: agoShort(p.created_at), title: new Date(p.created_at * 1000).toLocaleString('fr-FR') })),
         p.pinned ? h('div', { class: 'sub' }, ic('pin'), 'Publication épinglée') : null),
       h('button', { class: 'kebab', 'aria-label': 'Plus d\'options', onclick: () => openPostMenu(p, card) }, ic('more'))));
+
+    if (p.title && p.category !== 'info') {
+      card.append(h('div', { class: 'ptitle' }, ic(p.category === 'tuto' ? 'tuto' : 'apps', 'sm'), h('span', { text: p.title })));
+    }
 
     // legende au-dessus du media (comme Facebook), "Voir plus" si longue
     if (p.body) {
@@ -441,11 +520,15 @@
   }
   function closeAll() { while (layers.length) layers[layers.length - 1].close(); }
 
+  // pseudo : si le visiteur n'en choisit pas, on lui donne "user" + 4 chiffres (ancien pseudo reinitialise une fois)
+  const newGuest = () => 'user' + String(Math.floor(1000 + Math.random() * 9000));
+  try { if (!store.get('sb_pv2')) { store.del('sb_pseudo'); store.set('sb_pv2', '1'); } } catch { /* ignore */ }
+  state.pseudo = store.get('sb_pseudo') || '';
   // pseudo (aucun compte : un simple nom a afficher)
   function askPseudo() {
     return new Promise((resolve) => {
       let done = false;
-      const inp = h('input', { class: 'field', type: 'text', maxlength: '30', placeholder: 'Votre pseudo', value: state.pseudo, 'aria-label': 'Pseudo', autocomplete: 'nickname' });
+      const inp = h('input', { class: 'field', type: 'text', maxlength: '30', placeholder: 'Laissez vide pour user1234', value: state.pseudo, 'aria-label': 'Pseudo', autocomplete: 'nickname' });
       const err = h('div', { class: 'err', style: 'min-height:18px;text-align:center' });
       const form = h('form', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true' },
         h('h3', { text: 'Votre pseudo' }), h('p', { class: 's', text: 'Pas de compte à créer. Ce nom s\'affiche avec vos commentaires.' }), inp, err,
@@ -456,8 +539,8 @@
       form.addEventListener('submit', (e) => {
         e.preventDefault();
         const v = inp.value.trim().replace(/\s+/g, ' ');
-        if (v.length < 2) { err.textContent = '2 caractères minimum.'; return; }
-        state.pseudo = v.slice(0, 30); store.set('sb_pseudo', state.pseudo); done = true; resolve(state.pseudo); close();
+        if (v.length === 1) { err.textContent = '2 caractères minimum (ou laissez vide).'; return; }
+        state.pseudo = v ? v.slice(0, 30) : newGuest(); store.set('sb_pseudo', state.pseudo); done = true; resolve(state.pseudo); close();
       });
       setTimeout(() => inp.focus(), 40);
     });
@@ -535,7 +618,7 @@
     foot.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const text = ta.value.trim(); if (!text) return;
-      if (!state.pseudo) { state.pseudo = 'user' + String(Math.floor(1000 + Math.random() * 9000)); store.set('sb_pseudo', state.pseudo); paintAv(); }
+      if (!state.pseudo) { state.pseudo = newGuest(); store.set('sb_pseudo', state.pseudo); paintAv(); }
       send.disabled = true; err.hidden = true;
       try {
         const d = await api(`/api/posts/${p.id}/comments`, { method: 'POST', body: { author: state.pseudo, body: text, website: hp.value } });
@@ -610,6 +693,76 @@
     const close = openLayer(h('div', { class: 'scrim' }, dlg));
   }
 
+
+  // ------------------------------------------------------------ admin : type de publication + miniature
+  function catPicker(initCat, initTitle, onPick) {
+    let cat = initCat || 'info';
+    const title = h('input', { class: 'field', type: 'text', maxlength: '60', 'aria-label': 'Nom ou titre' });
+    title.value = initTitle || '';
+    const hint = h('div', { class: 'hint', text: 'Même nom = même application : les anciennes publications deviennent des mises à jour.' });
+    const seg = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Type de publication' });
+    const defs = [['info', 'Publication', 'image'], ['apk', 'APK', 'download'], ['tuto', 'Vidéo tuto', 'tuto']];
+    const btns = defs.map(([k, l, i]) => { const b = h('button', { type: 'button', role: 'radio' }, ic(i, 'sm'), h('span', { text: l })); b.dataset.k = k; b.onclick = () => set(k); seg.append(b); return b; });
+    function set(k) {
+      cat = k;
+      btns.forEach((b) => { const on = b.dataset.k === k; b.classList.toggle('on', on); b.setAttribute('aria-checked', String(on)); });
+      title.hidden = k === 'info'; hint.hidden = k !== 'apk';
+      title.placeholder = k === 'apk' ? "Nom de l'application (ex. AFree)" : 'Titre du tutoriel (facultatif)';
+      if (onPick) onPick(k);
+    }
+    set(cat);
+    return { el: h('div', { class: 'cat' }, seg, title, hint), get cat() { return cat; }, get title() { return cat === 'info' ? '' : title.value.trim(); } };
+  }
+
+  // image de couverture d'une video : on capture une image de la video, ou l'admin en envoie une (le clic ouvre directement le choix du fichier)
+  function coverBox(initialUrl) {
+    let file = null, blobUrl = '', chosen = false;
+    const input = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', hidden: true });
+    const img = h('img', { alt: '' });
+    const lbl = h('span', { class: 'cv-l' });
+    const box = h('button', { type: 'button', class: 'cover', 'aria-label': 'Choisir la miniature de la vidéo', onclick: () => input.click() }, img, lbl, h('span', { class: 'cv-i' }, ic('image', 'sm')));
+    const wrap = h('div', { class: 'cover-wrap' }, h('div', { class: 'cv-t', text: 'Miniature de la vidéo' }), box, input, h('div', { class: 'hint', text: "Touchez la miniature pour envoyer votre propre image (JPG, PNG ou WebP, 5 Mo max). Sinon, une image de la vidéo est utilisée." }));
+    const paint = (u) => { img.hidden = !u; if (u) img.src = u; box.classList.toggle('empty', !u); lbl.textContent = u ? 'Changer la miniature' : 'Ajouter une miniature'; };
+    const keep = (f) => { if (blobUrl) URL.revokeObjectURL(blobUrl); file = f; blobUrl = f ? URL.createObjectURL(f) : ''; paint(blobUrl || initialUrl || ''); };
+    input.addEventListener('change', () => {
+      const f = input.files[0]; input.value = '';
+      if (!f) return;
+      if (!/^image\/(jpeg|png|webp)$/.test(f.type)) return toast('Image JPG, PNG ou WebP uniquement.', true);
+      if (f.size > 5 * 1048576) return toast('Miniature trop lourde (5 Mo maximum).', true);
+      chosen = true; keep(f);
+    });
+    paint(initialUrl || '');
+    return {
+      el: wrap, get file() { return file; },
+      auto(f) { if (!chosen) keep(f); },
+      reset() { chosen = false; keep(null); },
+      destroy() { if (blobUrl) URL.revokeObjectURL(blobUrl); },
+    };
+  }
+
+  function captureFrame(videoFile) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(videoFile);
+      const v = document.createElement('video');
+      let done = false;
+      const end = (f) => { if (done) return; done = true; URL.revokeObjectURL(url); v.removeAttribute('src'); v.load(); resolve(f); };
+      const timer = setTimeout(() => end(null), 8000);
+      v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+      v.addEventListener('error', () => { clearTimeout(timer); end(null); });
+      v.addEventListener('loadedmetadata', () => { try { v.currentTime = Math.min(1, (v.duration || 2) * 0.1); } catch { end(null); } });
+      v.addEventListener('seeked', () => {
+        try {
+          const w = v.videoWidth, hh = v.videoHeight;
+          if (!w || !hh) throw new Error('vide');
+          const k = Math.min(1, 960 / w), c = document.createElement('canvas');
+          c.width = Math.round(w * k); c.height = Math.round(hh * k);
+          c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+          c.toBlob((b) => { clearTimeout(timer); end(b ? new File([b], 'miniature.jpg', { type: 'image/jpeg' }) : null); }, 'image/jpeg', 0.85);
+        } catch { clearTimeout(timer); end(null); }
+      });
+    });
+  }
+
   // ------------------------------------------------------------ admin : connexion / deconnexion / creation
   function openLogin() {
     if (state.admin) return toast('Déjà connecté');
@@ -617,7 +770,7 @@
     const err = h('div', { class: 'err', style: 'min-height:18px;text-align:center;margin-bottom:6px' });
     const btn = h('button', { class: 'btn', type: 'submit' }, ic('lock', 'sm'), 'Connexion');
     const form = h('form', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Connexion administrateur' },
-      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '56', height: '56', alt: '', style: 'border-radius:14px' })),
+      h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '56', height: '56', alt: '' })),
       h('h3', { text: 'Espace administrateur' }), h('p', { class: 's', text: 'Réservé à la publication de contenus.' }), pw, err, btn,
       h('button', { class: 'btn sec', type: 'button', style: 'margin-top:8px', onclick: () => close() }, 'Annuler'));
     form.addEventListener('submit', async (e) => {
@@ -641,13 +794,16 @@
   // ------------------------------------------------------------ admin : modifier une publication
   function openEdit(p) {
     if (!state.admin) return;
-    let apk = p.category === 'apk', pin = !!p.pinned, busy = false;
+    let pin = !!p.pinned, busy = false;
     const cap = h('textarea', { class: 'field', maxlength: '4000', 'aria-label': 'Légende' });
     cap.value = p.body || '';
     const lurl = h('input', { class: 'field', type: 'url', inputmode: 'url', placeholder: 'Lien du bouton (https://...)', 'aria-label': 'Lien' });
     lurl.value = p.link_url || '';
     const llbl = h('input', { class: 'field', type: 'text', maxlength: '60', placeholder: 'Texte du bouton', 'aria-label': 'Texte du bouton' });
     llbl.value = p.link_label || '';
+    const pick = catPicker(p.category, p.title, (k) => { if (k === 'apk' && !llbl.value) llbl.value = 'Lien APK'; });
+    const isVideo = !!(p.media && p.media.type === 'video');
+    const cover = isVideo ? coverBox(p.media.thumb || '') : null;
     const sw = (label, icon, get, set) => {
       const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': String(get()), 'aria-label': label });
       b.onclick = () => { const v = !get(); set(v); b.setAttribute('aria-checked', String(v)); };
@@ -657,30 +813,35 @@
     const save = h('button', { class: 'post-btn', type: 'submit' }, 'Enregistrer');
     const form = h('form', { class: 'create', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Modifier la publication', novalidate: true },
       h('div', { class: 'create-head' }, h('button', { type: 'button', class: 'ibtn', 'aria-label': 'Fermer', onclick: () => close() }, ic('x')), h('span', { text: 'Modifier la publication' }), save),
-      h('div', { class: 'create-body' }, cap,
+      h('div', { class: 'create-body' }, cover && cover.el, pick.el, cap,
         h('div', { class: 'two' }, lurl, llbl),
-        sw('Publication APK', 'download', () => apk, (v) => { apk = v; if (v && !llbl.value) llbl.value = 'Lien APK'; }),
         sw('Épingler en haut', 'pin', () => pin, (v) => { pin = v; }),
-        err, h('div', { class: 'hint', text: 'La photo ou la vidéo ne peut pas être changée : supprimez puis republiez.' })));
+        err, h('div', { class: 'hint', text: p.media ? 'La photo ou la vidéo ne peut pas être changée : supprimez puis republiez.' : '' })));
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault(); if (busy) return; err.textContent = '';
-      const text = cap.value.trim();
+      const fields = { body: cap.value.trim(), category: pick.cat, title: pick.title, pinned: pin, link_url: lurl.value.trim(), link_label: lurl.value.trim() ? llbl.value.trim() : '' };
+      let body = fields;
+      if (cover && cover.file) {
+        body = new FormData();
+        for (const [k, v] of Object.entries(fields)) body.append(k, typeof v === 'boolean' ? (v ? '1' : '0') : v);
+        body.append('cover', cover.file, cover.file.name);
+      }
       busy = true; save.disabled = true;
       try {
-        const d = await api('/api/admin/posts/' + p.id, { method: 'PATCH', body: { body: text, category: apk ? 'apk' : 'info', pinned: pin, link_url: lurl.value.trim(), link_label: lurl.value.trim() ? llbl.value.trim() : '' } });
+        const d = await api('/api/admin/posts/' + p.id, { method: 'PATCH', body });
         state.posts.set(d.post.id, d.post);
         close(); toast('Publication modifiée'); route();
       } catch (e) {
         err.textContent = e.message;
       } finally { busy = false; save.disabled = false; }
     });
-    const close = openLayer(h('div', { class: 'scrim sheetish' }, form));
+    const close = openLayer(h('div', { class: 'scrim sheetish' }, form), { onclose: () => cover && cover.destroy() });
     setTimeout(() => cap.focus(), 40);
   }
 
   function openCreate() {
     if (!state.admin) return;
-    let file = null, previewUrl = '', apk = false, pin = false, busy = false;
+    let file = null, previewUrl = '', pin = false, busy = false, capGen = 0;
     const lim = state.cfg.max_video_mb || 20;
     const fileIn = h('input', { type: 'file', accept: 'image/*,video/*', hidden: true });
     const drop = h('div', { class: 'drop', role: 'button', tabindex: '0', onclick: () => fileIn.click(), onkeydown: (e) => { if (e.key === 'Enter') fileIn.click(); } },
@@ -690,6 +851,9 @@
     const cap = h('textarea', { class: 'field', maxlength: '4000', placeholder: 'Écrivez une légende... (les liens https:// et les #hashtags sont cliquables)', 'aria-label': 'Légende' });
     const lurl = h('input', { class: 'field', type: 'url', inputmode: 'url', placeholder: 'Lien du bouton (https://...)', 'aria-label': 'Lien' });
     const llbl = h('input', { class: 'field', type: 'text', maxlength: '60', placeholder: 'Texte du bouton', 'aria-label': 'Texte du bouton' });
+    const pick = catPicker('info', '', (k) => { if (k === 'apk' && !llbl.value) llbl.value = 'Lien APK'; });
+    const cover = coverBox('');
+    cover.el.hidden = true;
     const sw = (label, icon, get, set) => {
       const b = h('button', { type: 'button', class: 'sw', role: 'switch', 'aria-checked': 'false', 'aria-label': label });
       b.onclick = () => { const v = !get(); set(v); b.setAttribute('aria-checked', String(v)); };
@@ -703,6 +867,7 @@
     function setFile(f) {
       if (previewUrl) URL.revokeObjectURL(previewUrl);
       file = null; previewUrl = ''; clear(prev); prev.hidden = true; drop.hidden = false; err.textContent = '';
+      capGen++; cover.reset(); cover.el.hidden = true;
       if (!f) return;
       if (f.type.startsWith('video/') && f.size > lim * 1048576) { err.textContent = `Vidéo trop lourde (${sizeMb(f.size)}). Maximum ${lim} Mo (limite Telegram).`; return; }
       if (f.type.startsWith('image/') && f.size > 10 * 1048576) { err.textContent = `Photo trop lourde (${sizeMb(f.size)}). Maximum 10 Mo.`; return; }
@@ -710,14 +875,18 @@
       prev.append(f.type.startsWith('video/') ? h('video', { src: previewUrl, controls: true, muted: true, playsinline: true }) : h('img', { src: previewUrl, alt: '' }),
         h('button', { type: 'button', 'aria-label': 'Retirer', onclick: () => { setFile(null); fileIn.value = ''; } }, ic('x', 'sm')));
       prev.hidden = false; drop.hidden = true;
+      if (f.type.startsWith('video/')) {
+        cover.el.hidden = false;
+        const g = capGen;
+        captureFrame(f).then((img) => { if (img && g === capGen) cover.auto(img); });
+      }
     }
     fileIn.addEventListener('change', () => setFile(fileIn.files[0] || null));
 
     const form = h('form', { class: 'create', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Créer une publication', novalidate: true },
       h('div', { class: 'create-head' }, h('button', { type: 'button', class: 'ibtn', 'aria-label': 'Fermer', onclick: close0 }, ic('x')), h('span', { text: 'Nouvelle publication' }), share),
-      h('div', { class: 'create-body' }, drop, prev, fileIn, cap,
+      h('div', { class: 'create-body' }, drop, prev, fileIn, cover.el, pick.el, cap,
         h('div', { class: 'two' }, lurl, llbl),
-        sw('Publication APK', 'download', () => apk, (v) => { apk = v; if (v && !llbl.value) llbl.value = 'Lien APK'; }),
         sw('Épingler en haut', 'pin', () => pin, (v) => { pin = v; }),
         prog, err, h('div', { class: 'hint', text: 'Photos et vidéos sont stockées par le bot Telegram.' })));
     form.addEventListener('submit', (ev) => {
@@ -725,9 +894,10 @@
       const text = cap.value.trim();
       if (!text && !file) { err.textContent = 'Ajoutez une photo, une vidéo ou une légende.'; return; }
       const fd = new FormData();
-      fd.append('body', text); fd.append('category', apk ? 'apk' : 'info'); fd.append('pinned', pin ? '1' : '0');
+      fd.append('body', text); fd.append('category', pick.cat); fd.append('title', pick.title); fd.append('pinned', pin ? '1' : '0');
       if (lurl.value.trim()) { fd.append('link_url', lurl.value.trim()); fd.append('link_label', llbl.value.trim()); }
       if (file) fd.append('file', file, file.name);
+      if (file && file.type.startsWith('video/') && cover.file) fd.append('cover', cover.file, cover.file.name);
       busy = true; share.disabled = true; prog.hidden = !file; prog.firstChild.style.width = '0';
       const x = new XMLHttpRequest();
       x.open('POST', '/api/admin/posts');
@@ -743,10 +913,19 @@
       };
       x.send(fd);
     });
-    const close = openLayer(h('div', { class: 'scrim sheetish' }, form), { onclose: () => { if (previewUrl) URL.revokeObjectURL(previewUrl); } });
+    const close = openLayer(h('div', { class: 'scrim sheetish' }, form), { onclose: () => { if (previewUrl) URL.revokeObjectURL(previewUrl); cover.destroy(); } });
   }
 
   // ------------------------------------------------------------ demarrage
+  if (window.visualViewport) {
+    const vv = window.visualViewport;
+    const upd = () => {
+      const kb = Math.round(window.innerHeight - vv.height - vv.offsetTop);
+      document.documentElement.style.setProperty('--kb', (kb > 120 ? kb : 0) + 'px');
+    };
+    vv.addEventListener('resize', upd); vv.addEventListener('scroll', upd); upd();
+  }
+
   async function init() {
     const m = /^\/p\/(\d+)/.exec(location.pathname);
     if (m) history.replaceState(null, '', '/#/post/' + m[1]);

@@ -50,6 +50,7 @@ function assets() {
 export function makeEnv(over = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(readFileSync(join(ROOT, 'migrations/0001_init.sql'), 'utf8'));
+  db.exec(readFileSync(join(ROOT, 'migrations/0002_title_tuto.sql'), 'utf8'));
   return {
     DB: new D1(db), ASSETS: assets(),
     SITE_NAME: 'SpaceBot', SITE_TAGLINE: 'Partager - Découvrir - Échanger',

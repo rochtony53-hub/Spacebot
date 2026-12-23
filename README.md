@@ -40,11 +40,11 @@ Pousser le dossier sur GitHub, ajouter les secrets du dépôt `CLOUDFLARE_API_TO
 ## Publier (admin)
 
 - **Sur le site** : ouvrir `/#admin` (aucun lien visible pour les visiteurs), mot de passe. La barre de navigation apparaît **uniquement pour l'admin** (Accueil, Photos, Vidéos, APK, Créer, déconnexion). « Créer » ouvre la fenêtre de nouvelle publication : photo/vidéo, légende, bouton lien, APK, épingler. Menu `...` d'une publication : supprimer, épingler. Les commentaires se suppriment un par un.
-- **Depuis Telegram** : envoyer au bot une photo/vidéo avec une légende. Dernière ligne `lien: https://... | Texte du bouton` = bouton cliquable. `#apk` dans la légende = catégorie APK. Seul `ADMIN_TELEGRAM_ID` est écouté.
+- **Depuis Telegram** : envoyer au bot une photo/vidéo avec une légende. Dernière ligne `lien: https://... | Texte du bouton` = bouton cliquable. `#apk` dans la légende = catégorie APK, `#tuto` = « Vidéo tuto ». Ligne facultative `app: Nom` (ou `titre: Nom`) = nom de l'application : les publications APK du même nom sont regroupées comme mises à jour. Seul `ADMIN_TELEGRAM_ID` est écouté.
 
 ## Règles et limites
 
-- Visiteurs : aucune barre de navigation, aucune notification, aucune messagerie. Pour écrire à l'admin : icônes WhatsApp / Telegram (liens externes). Commentaires avec pseudo (liens interdits, 5/min, 60/jour par IP), J'aime (un par appareil), partage (WhatsApp, Telegram, Facebook, copier). Anti-spam : champ piège + limites de débit.
+- Visiteurs : seulement une barre flottante à deux boutons (**Vidéo tuto** et **Application**), pas de menu d'administration, aucune notification, aucune messagerie. Pour écrire à l'admin : icônes WhatsApp / Telegram (liens externes). Commentaires avec pseudo (liens interdits, 5/min, 60/jour par IP), J'aime (un par appareil), partage (WhatsApp, Telegram, Facebook, copier). Anti-spam : champ piège + limites de débit.
 - Liens `https://` dans la description des publications : cliquables (`nofollow`).
 - **Telegram limite la relecture des fichiers à 20 Mo** : vidéos jusqu'à 20 Mo, photos jusqu'à 10 Mo. Au-delà : compresser ou publier le lien.
 - Le cache des médias (Cache API) ne fonctionne que sur un **domaine personnalisé**, pas sur `workers.dev` ; ça marche quand même, simplement sans cache.

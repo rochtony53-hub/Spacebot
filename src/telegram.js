@@ -91,6 +91,17 @@ function fromDocImage(res) {
   };
 }
 
+/** Miniature (couverture) d'une video : photo envoyee au canal, on garde la taille moyenne. */
+export async function storeCover(env, file) {
+  if (!/^image\/(jpeg|png|webp)$/.test(file.type || '')) throw new HttpError(415, 'La miniature doit être une image JPG, PNG ou WebP.');
+  if (file.size > 5 * 1024 * 1024) throw new HttpError(413, 'Miniature trop lourde (5 Mo maximum).');
+  const fd = new FormData();
+  fd.append('chat_id', chatId(env));
+  fd.append('photo', file, file.name || 'cover.jpg');
+  const m = fromPhotoResult(await tg(env, 'sendPhoto', fd));
+  return m.media_thumb_id || m.media_file_id;
+}
+
 /** Envoie un fichier (File du formulaire) dans le canal de stockage et retourne les champs media pour D1. */
 export async function storeUpload(env, file, caption = '') {
   const type = file.type || '';
