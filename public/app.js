@@ -172,7 +172,8 @@
 
 
   // ------------------------------------------------------------ notifications push (OneSignal, gratuit)
-  const push = { os: null, on: false, perm: 'default' };
+  const push = { os: null, on: false, perm: 'default', ready: null, done: () => {} };
+  push.ready = new Promise((res) => { push.done = res; });
   const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
   // visible si OneSignal est configure, que le navigateur sait faire du push (ou iPhone : il faut d'abord installer l'application) et que l'abonnement n'est pas actif
   const pushVisible = () => !!state.cfg.push && !state.admin && !push.on && push.perm !== 'denied' && (pushSupported() || (isIOS() && !isStandalone()));
@@ -197,6 +198,7 @@
           allowLocalhostAsSecureOrigin: true,
         });
         push.os = OneSignal;
+        push.done();
         OneSignal.User.PushSubscription.addEventListener('change', syncPush);
         syncPush();
         setTimeout(pushBanner, 15000);
@@ -217,7 +219,11 @@
       const close = openLayer(h('div', { class: 'scrim' }, box));
       return;
     }
-    if (!push.os) return toast('Notifications indisponibles pour le moment. Réessayez dans un instant.', true);
+    if (!push.os) {
+      toast('Chargement des notifications...');
+      await Promise.race([push.ready, new Promise((r) => setTimeout(r, 8000))]);
+    }
+    if (!push.os) return toast('Notifications indisponibles pour le moment. Vérifiez la connexion puis réessayez.', true);
     try {
       await push.os.Notifications.requestPermission();
       if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
