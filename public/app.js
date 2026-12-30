@@ -372,7 +372,7 @@
     return t;
   };
   const dlBtn = (p, cls) => (p && p.link_url
-    ? h('a', { class: 'app-dl ' + (cls || ''), href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow', onclick: (e) => e.stopPropagation() }, ic('download', 'sm'), 'Télécharger')
+    ? h('a', { class: 'app-dl ' + (cls || ''), href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow', onclick: (e) => e.stopPropagation() }, ic('download', 'sm'), cls === 'lg' ? "Télécharger l'application" : 'Télécharger')
     : null);
   async function loadApps() {
     const gen = state.gen, feed = $('#feed');
@@ -479,7 +479,7 @@
     if (p.media) card.append(mediaEl(p, () => { if (!p.liked) doLike(p); }));
 
     if (p.link_url) {
-      const lbl = p.link_label || (p.category === 'apk' ? 'Lien APK' : 'Ouvrir le lien');
+      const lbl = p.category === 'apk' ? "Télécharger l'application" : (p.link_label || 'Ouvrir le lien');
       card.append(h('div', { class: 'cta-wrap' }, h('a', { class: 'cta', href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, ic(p.category === 'apk' ? 'download' : 'link'), h('span', { text: lbl }), ic('chevron'))));
     }
 
