@@ -59,3 +59,13 @@ migrations/ schéma D1
 tests/      e2e backend + serveur d'aperçu (preview)
 scripts/    set-webhook.mjs
 ```
+
+
+## Notifications push (OneSignal, gratuit)
+
+Chaque **nouvelle** publication (site ou bot Telegram) envoie une notification à tous les abonnés. Rien n'est envoyé tant que les deux variables ci-dessous ne sont pas définies.
+
+1. Créer un compte gratuit sur onesignal.com, puis une app **Web** (type *Custom Code*) avec l'adresse du site (`https://spacebot.<compte>.workers.dev`). Dans les réglages avancés du service worker : dossier `push/onesignal/`, fichier `OneSignalSDKWorker.js`, scope `/push/onesignal/` (le fichier est déjà dans `public/push/onesignal/`).
+2. Récupérer dans *Settings > Keys & IDs* : l'**App ID** et la **REST API Key**.
+3. Dans Cloudflare (Workers > spacebot > Settings > Variables and Secrets) : `ONESIGNAL_APP_ID` (type Texte) et `ONESIGNAL_API_KEY` (type **Secret**). Ne jamais publier cette clé dans le dépôt.
+4. Les visiteurs activent les notifications avec la cloche en haut ou l'invitation qui apparaît après quelques secondes. Sur iPhone : installer d'abord l'application sur l'écran d'accueil.

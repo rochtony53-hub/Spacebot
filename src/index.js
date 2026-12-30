@@ -59,6 +59,39 @@ function pubPost(r, liked = false) {
   };
 }
 
+// Notification push (OneSignal, gratuit) envoyee a tous les abonnes a chaque NOUVELLE publication.
+// Variables : ONESIGNAL_APP_ID (texte) et ONESIGNAL_API_KEY (secret). Sans elles, rien n'est envoye.
+async function notifyNewPost(env, request, row) {
+  if (!env.ONESIGNAL_APP_ID || !env.ONESIGNAL_API_KEY) return;
+  try {
+    const base = (env.SITE_URL || new URL(request.url).origin).replace(/\/$/, '');
+    const site = env.SITE_NAME || 'SpaceBot';
+    const title = row.category === 'apk' ? 'Application : ' + appName(row)
+      : row.category === 'tuto' ? 'Nouveau tuto' + (row.title ? ' : ' + row.title : '')
+      : site;
+    const text = String(row.body || '').replace(/https?:\/\/\S+/gi, '').replace(/\s+/g, ' ').trim().slice(0, 140)
+      || (row.media_type === 'video' ? 'Nouvelle vidéo' : row.media_type === 'photo' ? 'Nouvelle photo' : 'Nouvelle publication');
+    const payload = {
+      app_id: env.ONESIGNAL_APP_ID,
+      target_channel: 'push',
+      included_segments: ['Total Subscriptions'],
+      headings: { en: title, fr: title },
+      contents: { en: text, fr: text },
+      url: `${base}/#/post/${row.id}`,
+      chrome_web_icon: `${base}/icon-192.png`,
+    };
+    if (row.media_thumb_id) payload.chrome_web_image = `${base}/media/${row.id}/thumb`;
+    const r = await fetch('https://api.onesignal.com/notifications?c=push', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: 'Key ' + env.ONESIGNAL_API_KEY },
+      body: JSON.stringify(payload),
+    });
+    if (!r.ok) console.error('OneSignal', r.status, (await r.text()).slice(0, 300));
+  } catch (e) {
+    console.error('OneSignal', e && e.message);
+  }
+}
+
 // Nom d'application : titre saisi par l'admin, sinon deduit de la premiere ligne de la legende.
 function appName(r) {
   const t = cleanText(r.title || '', 60).replace(/\n/g, ' ').trim();
@@ -141,6 +174,7 @@ async function api(request, env, ctx, url, p) {
       tagline: env.SITE_TAGLINE || '',
       telegram: env.CONTACT_TELEGRAM || '',
       whatsapp: env.CONTACT_WHATSAPP || '',
+      push: env.ONESIGNAL_APP_ID || '',
       max_video_mb: Math.round(MAX_VIDEO / 1048576),
     });
   }
@@ -197,7 +231,7 @@ async function api(request, env, ctx, url, p) {
 
   if (p === '/api/admin/posts' && method === 'POST') {
     await requireAdmin(env, request);
-    return createPost(request, env);
+    return createPost(request, env, ctx);
   }
 
   if ((m = /^\/api\/admin\/posts\/(\d+)$/.exec(p))) {
@@ -226,7 +260,7 @@ async function api(request, env, ctx, url, p) {
   }
 
   // ---- Telegram (publier depuis le bot) ----
-  if ((m = /^\/api\/telegram\/webhook$/.exec(p)) && method === 'POST') return telegramWebhook(request, env);
+  if ((m = /^\/api\/telegram\/webhook$/.exec(p)) && method === 'POST') return telegramWebhook(request, env, ctx);
 
   throw new HttpError(404, 'Route inconnue.');
 }
@@ -399,13 +433,14 @@ async function insertPost(env, f, media) {
   return env.DB.prepare('SELECT * FROM posts WHERE id = ?').bind(id).first();
 }
 
-async function createPost(request, env) {
+async function createPost(request, env, ctx) {
   const inp = await readPostInput(request);
   const f = normalizeFields(inp);
   if (!f.body && !inp.file) throw new HttpError(400, 'Écrivez un texte ou ajoutez une photo / vidéo.');
   const media = inp.file ? await storeUpload(env, inp.file, f.body.slice(0, 200)) : null;
   if (media && media.media_type === 'video' && inp.cover) media.media_thumb_id = await storeCover(env, inp.cover);
   const row = await insertPost(env, f, media);
+  ctx.waitUntil(notifyNewPost(env, request, row));
   return json({ post: pubPost(row) }, 201);
 }
 
@@ -443,7 +478,7 @@ async function reply(env, chat, text) {
   }
 }
 
-async function telegramWebhook(request, env) {
+async function telegramWebhook(request, env, ctx) {
   if (!env.WEBHOOK_SECRET) throw new HttpError(503, 'WEBHOOK_SECRET manquant.');
   const given = request.headers.get('X-Telegram-Bot-Api-Secret-Token') || '';
   if (!(await safeEqual(given, env.WEBHOOK_SECRET))) throw new HttpError(401, 'Non autorisé.');
@@ -508,6 +543,7 @@ async function telegramWebhook(request, env) {
       return json({ ok: true });
     }
     const row = await insertPost(env, f, media);
+    ctx.waitUntil(notifyNewPost(env, request, row));
     const base = (env.SITE_URL || new URL(request.url).origin).replace(/\/$/, '');
     await reply(env, chat, `Publié : ${base}/p/${row.id}`);
   } catch (e) {

@@ -12,7 +12,7 @@ const seed = (f) => readFileSync(join(HERE, 'seed', f));
 const PORT = +process.env.PORT || 8787;
 
 installTelegramMock({ videoThumb: seed('frame.jpg') });
-const env = makeEnv({ ADMIN_PASSWORD: 'demo' });
+const env = makeEnv({ ADMIN_PASSWORD: 'demo', ONESIGNAL_APP_ID: process.env.PUSH_ID || '' });
 const base = `http://localhost:${PORT}`;
 const call = (path, init) => worker.fetch(new Request(base + path, init), env, ctx);
 

@@ -225,6 +225,21 @@ check('webhook : #tuto + titre:', tt && tt.category === 'tuto' && tt.title === '
 await hook({ message: { chat: { id: 555 }, from: { id: 555 }, message_id: 9, text: 'AFree 1.8 #apk\napp: AFree\nlien: https://e.com/9.apk | APK' } });
 check('webhook : app: regroupe', (await jcall('/api/apps')).d.apps.find((a) => a.name === 'AFree').count === af.count + 1);
 
+// ---- notifications push (OneSignal)
+check('config : push vide sans variable', (await jcall('/api/config')).d.push === '');
+r = await post('/api/admin/posts', { body: 'Sans push' }, H); await ctx.flush();
+check('aucune requete push sans variables', tgm.pushes.length === 0);
+env.ONESIGNAL_APP_ID = 'app-123'; env.ONESIGNAL_API_KEY = 'cle-secrete';
+check('config : app id expose, jamais la cle', (await jcall('/api/config')).d.push === 'app-123' && !JSON.stringify((await jcall('/api/config')).d).includes('cle-secrete'));
+r = await post('/api/admin/posts', { body: 'Nouvelle version AFree https://x.com/a.apk', category: 'apk', title: 'AFree', link_url: 'https://x.com/a.apk' }, H); await ctx.flush();
+const pu = tgm.pushes[0];
+check('push envoye a la creation', tgm.pushes.length === 1 && pu.body.app_id === 'app-123' && pu.headers.Authorization === 'Key cle-secrete' && pu.body.headings.en === 'Application : AFree' && pu.body.url.endsWith('/#/post/' + r.d.post.id) && !/https?:/.test(pu.body.contents.en));
+await jcall(`/api/admin/posts/${r.d.post.id}`, { method: 'PATCH', headers: { ...H, 'Content-Type': 'application/json' }, body: JSON.stringify({ body: 'modifie' }) }); await ctx.flush();
+check('pas de push a la modification', tgm.pushes.length === 1);
+await hook({ message: { chat: { id: 555 }, from: { id: 555 }, message_id: 20, text: 'Cours #tuto\ntitre: Cours push' } }); await ctx.flush();
+check('push aussi depuis Telegram', tgm.pushes.length === 2 && tgm.pushes[1].body.headings.en === 'Nouveau tuto : Cours push');
+delete env.ONESIGNAL_APP_ID; delete env.ONESIGNAL_API_KEY;
+
 tgm.restore();
 console.log(`E2E Worker : ${total} verifications, ${fails} echec(s)`);
 process.exit(fails ? 1 : 0);

@@ -148,7 +148,7 @@
       : ["Ouvrez le menu du navigateur (les trois points en haut à droite).", "Touchez « Installer l'application » ou « Ajouter à l'écran d'accueil ».", "Confirmez avec « Installer »."];
     const box = h('div', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': "Installer l'application" },
       h('div', { style: 'text-align:center;margin-bottom:10px' }, h('img', { src: '/icon-96.png', width: '60', height: '60', alt: '' })),
-      h('h3', { text: "Installer l'application" }), h('p', { class: 's', text: 'SpaceBot s\'ouvre comme une application, sans barre de navigateur.' }),
+      h('h3', { text: "Installer l'application" }), h('p', { class: 's', text: 'SpaceBot s\'ouvre comme une application, sans barre de navigateur. Déjà installée ? Ouvrez SpaceBot depuis votre écran d\'accueil.' }),
       h('ol', { class: 'steps' }, steps.map((t) => h('li', { text: t }))),
       h('button', { class: 'btn', onclick: () => close() }, 'Compris'));
     const close = openLayer(h('div', { class: 'scrim' }, box));
@@ -157,14 +157,87 @@
 
   function renderTop() {
     const box = $('#topActions'); clear(box);
-    if (!isStandalone() && !(Date.now() - (+store.get('sb_installed', 0)) < 14 * 864e5)) {
+    if (!isStandalone()) {
       box.append(h('button', { class: 'install', type: 'button', 'aria-label': "Installer l'application", onclick: installApp },
-        ic('arrow-down', 'bob'), h('span', { class: 'full', text: "Installer l'application" }), h('span', { class: 'short', text: 'Installer' })));
+        h('span', { class: 'dl-dot' }, ic('arrow-down', 'bob')), h('span', { class: 'full', text: "Installer l'application" }), h('span', { class: 'short', text: 'Installer' })));
+    }
+    if (pushVisible()) {
+      box.append(h('button', { class: 'ibtn bell', type: 'button', 'aria-label': 'Activer les notifications', title: 'Activer les notifications', onclick: enablePush }, ic('bell')));
     }
     for (const c of contacts()) {
       box.append(h('a', { class: 'ibtn', href: c.href, target: '_blank', rel: 'noopener noreferrer', 'aria-label': 'Nous écrire sur ' + c.label, title: c.label }, ic(c.icon)));
     }
     if (state.admin) box.append(h('button', { class: 'ibtn', 'aria-label': 'Se déconnecter', title: 'Se déconnecter', onclick: () => adminOut() }, ic('logout')));
+  }
+
+
+  // ------------------------------------------------------------ notifications push (OneSignal, gratuit)
+  const push = { os: null, on: false, perm: 'default' };
+  const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+  // visible si OneSignal est configure, que le navigateur sait faire du push (ou iPhone : il faut d'abord installer l'application) et que l'abonnement n'est pas actif
+  const pushVisible = () => !!state.cfg.push && !state.admin && !push.on && push.perm !== 'denied' && (pushSupported() || (isIOS() && !isStandalone()));
+  function syncPush() {
+    try {
+      const os = push.os;
+      push.perm = (typeof Notification !== 'undefined' && Notification.permission) || 'default';
+      push.on = !!(os && os.User.PushSubscription.optedIn && push.perm === 'granted');
+    } catch { /* ignore */ }
+    renderTop();
+  }
+  function initPush() {
+    if (!state.cfg.push || state.admin || !pushSupported()) { syncPush(); return; }
+    window.OneSignalDeferred = window.OneSignalDeferred || [];
+    window.OneSignalDeferred.push(async (OneSignal) => {
+      try {
+        await OneSignal.init({
+          appId: state.cfg.push,
+          serviceWorkerPath: 'push/onesignal/OneSignalSDKWorker.js',
+          serviceWorkerParam: { scope: '/push/onesignal/' },
+          notifyButton: { enable: false },
+          allowLocalhostAsSecureOrigin: true,
+        });
+        push.os = OneSignal;
+        OneSignal.User.PushSubscription.addEventListener('change', syncPush);
+        syncPush();
+        setTimeout(pushBanner, 15000);
+      } catch { /* ignore */ }
+    });
+    const s = document.createElement('script');
+    s.src = 'https://cdn.onesignal.com/sdks/web/v16/OneSignalSDK.page.js'; s.defer = true;
+    s.onerror = () => { push.os = null; };
+    document.head.append(s);
+    syncPush();
+  }
+  async function enablePush() {
+    if (!pushSupported()) {
+      const box = h('div', { class: 'dlg pad', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Notifications' },
+        h('h3', { text: 'Activer les notifications' }),
+        h('p', { class: 's', text: "Sur iPhone, installez d'abord SpaceBot : touchez Partager puis « Sur l'écran d'accueil ». Ouvrez ensuite l'application et touchez la cloche." }),
+        h('button', { class: 'btn', onclick: () => close() }, 'Compris'));
+      const close = openLayer(h('div', { class: 'scrim' }, box));
+      return;
+    }
+    if (!push.os) return toast('Notifications indisponibles pour le moment. Réessayez dans un instant.', true);
+    try {
+      await push.os.Notifications.requestPermission();
+      if (typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+        await push.os.User.PushSubscription.optIn();
+        toast('Notifications activées');
+      } else {
+        toast('Notifications bloquées : autorisez-les dans les réglages du navigateur.', true);
+      }
+    } catch { toast("Activation impossible pour le moment.", true); }
+    syncPush();
+    const pb = $('#pushbar'); if (pb) pb.remove();
+  }
+  function pushBanner() {
+    if (!pushVisible() || !push.os || $('#pushbar') || Date.now() - (+store.get('sb_push_no', 0)) < 14 * 864e5) return;
+    const bar = h('div', { id: 'pushbar', class: 'pushbar', role: 'region', 'aria-label': 'Notifications' },
+      h('span', { class: 'pb-i' }, ic('bell')),
+      h('span', { class: 'pb-t', text: 'Recevez une notification à chaque nouvelle publication.' }),
+      h('button', { type: 'button', class: 'pb-y', onclick: enablePush }, 'Activer'),
+      h('button', { type: 'button', class: 'pb-n', 'aria-label': 'Plus tard', onclick: () => { store.set('sb_push_no', String(Date.now())); bar.remove(); } }, ic('x', 'sm')));
+    document.body.append(bar);
   }
 
   // ------------------------------------------------------------ navigation (admin uniquement)
@@ -936,6 +1009,7 @@
     if (!state.admin && state.token && me.status === 'fulfilled') { state.token = ''; store.del('sb_admin'); }
     renderTop();
     route();
+    initPush();
   }
   init();
 })();

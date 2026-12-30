@@ -65,6 +65,7 @@ export function makeEnv(over = {}) {
 export function installTelegramMock(opts = {}) {
   const files = new Map();   // file_id -> { bytes, type, path }
   const sent = [];           // sendMessage enregistres
+  const pushes = [];         // requetes OneSignal enregistrees
   let n = 0;
   const realFetch = globalThis.fetch;
   const ok = (result) => new Response(JSON.stringify({ ok: true, result }), { headers: { 'Content-Type': 'application/json' } });
@@ -78,6 +79,10 @@ export function installTelegramMock(opts = {}) {
 
   globalThis.fetch = async (input, init = {}) => {
     const url = typeof input === 'string' ? input : input.url;
+    if (url.startsWith('https://api.onesignal.com/')) {
+      pushes.push({ url, headers: init.headers, body: JSON.parse(init.body) });
+      return new Response(JSON.stringify({ id: 'x', recipients: 1 }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }
     if (!url.startsWith('https://api.telegram.org/')) return realFetch(input, init);
     const u = new URL(url);
     const m = /^\/bot[^/]+\/(\w+)$/.exec(u.pathname);
@@ -119,7 +124,7 @@ export function installTelegramMock(opts = {}) {
     }
     return new Response('?', { status: 404 });
   };
-  return { files, sent, restore: () => { globalThis.fetch = realFetch; } };
+  return { files, sent, pushes, restore: () => { globalThis.fetch = realFetch; } };
 }
 
-export const ctx = { waitUntil() {}, passThroughOnException() {} };
+export const ctx = { pending: [], waitUntil(p) { this.pending.push(Promise.resolve(p)); }, async flush() { await Promise.all(this.pending.splice(0)); }, passThroughOnException() {} };
