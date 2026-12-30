@@ -79,6 +79,8 @@ async function notifyNewPost(env, request, row) {
       contents: { en: text, fr: text },
       url: `${base}/#/post/${row.id}`,
       chrome_web_icon: `${base}/icon-192.png`,
+      priority: 10,
+      ttl: 259200,
     };
     if (row.media_thumb_id) payload.chrome_web_image = `${base}/media/${row.id}/thumb`;
     const r = await fetch('https://api.onesignal.com/notifications?c=push', {

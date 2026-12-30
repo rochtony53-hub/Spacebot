@@ -536,7 +536,12 @@
       return box;
     }
     const box = h('div', { class: 'media video', style: `aspect-ratio:${m.w && m.h ? m.w + '/' + m.h : '16/9'};max-height:80vh` });
-    if (m.thumb) box.append(h('img', { src: m.thumb, loading: 'lazy', alt: '', style: 'width:100%;height:100%;object-fit:cover' }));
+    if (m.thumb) {
+      const ti = h('img', { src: m.thumb, class: 'vthumb', loading: 'lazy', alt: '' });
+      // le cadre suit le format reel de la miniature : image entiere, centree, sans rognage
+      ti.addEventListener('load', () => { if (ti.naturalWidth && ti.naturalHeight) box.style.aspectRatio = ti.naturalWidth + '/' + ti.naturalHeight; });
+      box.append(ti);
+    }
     const play = h('div', { class: 'play' }, h('span', {}, ic('play')));
     box.append(play, burst);
     if (m.duration) box.append(h('span', { class: 'dur', text: dur(m.duration) }));
