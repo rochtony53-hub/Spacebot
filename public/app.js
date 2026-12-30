@@ -371,6 +371,14 @@
     if (src) t.append(h('img', { src, alt: '', loading: 'lazy' })); else t.textContent = name.trim()[0] ? name.trim()[0].toUpperCase() : 'A';
     return t;
   };
+  // Lien de telechargement d'application : categorie APK, ou ancienne publication dont le lien/le libelle/la legende le montre
+  function isDownloadLink(p) {
+    if (!p || !p.link_url) return false;
+    if (p.category === 'apk') return true;
+    return /\.apk(\?|#|$)|mediafire\.com|apkpure|apkmirror|mega\.nz|drive\.google\.com\/file|play\.google\.com/i.test(p.link_url)
+      || /apk|télécharg|telecharg|download|install/i.test(p.link_label || '')
+      || /#apk\b/i.test(p.body || '');
+  }
   const dlBtn = (p, cls) => (p && p.link_url
     ? h('a', { class: 'app-dl ' + (cls || ''), href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow', onclick: (e) => e.stopPropagation() }, ic('download', 'sm'), cls === 'lg' ? "Télécharger l'application" : 'Télécharger')
     : null);
@@ -479,8 +487,9 @@
     if (p.media) card.append(mediaEl(p, () => { if (!p.liked) doLike(p); }));
 
     if (p.link_url) {
-      const lbl = p.category === 'apk' ? "Télécharger l'application" : (p.link_label || 'Ouvrir le lien');
-      card.append(h('div', { class: 'cta-wrap' }, h('a', { class: 'cta', href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, ic(p.category === 'apk' ? 'download' : 'link'), h('span', { text: lbl }), ic('chevron'))));
+      const isDl = isDownloadLink(p);
+      const lbl = isDl ? "Télécharger l'application" : (p.link_label || 'Ouvrir le lien');
+      card.append(h('div', { class: 'cta-wrap' }, h('a', { class: 'cta', href: p.link_url, target: '_blank', rel: 'noopener noreferrer nofollow' }, ic(isDl ? 'download' : 'link'), h('span', { text: lbl }), ic('chevron'))));
     }
 
     const likeN = h('span', { class: 'cnt' });
